@@ -5,8 +5,8 @@ uniform mat4 lightMatrix;
 uniform vec3 sun, sunlight, core, gridLo, gridHi;
 uniform sampler3D grid;
 uniform float bounce, time;
-const vec3 skyTint=vec3(.40,.95,1.55);
-const vec3 bulb=vec3(3.8,1.41,.325);
+uniform vec3 skyTint, bulb;
+uniform float fogDensity, fogRange;
 const float PI=3.14159265;
 
 float hash(vec2 p){

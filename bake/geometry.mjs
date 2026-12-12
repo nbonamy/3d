@@ -1,8 +1,9 @@
-import { createHall, atlasSize, sun, sunlight, probes, core } from '../src/hall.js'
 import { createHash } from 'node:crypto'
 
-export function serialize() {
-  const { geometry, charts, traceCount } = createHall()
+export function serialize(scene) {
+  const { atlasSize, probes } = scene
+  const { sun, sunlight, core, skyTint, bulb } = scene.lighting
+  const { geometry, charts, traceCount } = scene.build()
   const { position, pigment } = geometry.attributes
   const data = [
     atlasSize,
@@ -11,6 +12,8 @@ export function serialize() {
     ...sun.toArray(),
     ...sunlight,
     ...core.toArray(),
+    ...skyTint,
+    ...bulb,
     ...probes.lo,
     ...probes.hi,
     ...probes.dims,

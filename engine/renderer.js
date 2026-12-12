@@ -1,22 +1,21 @@
 import * as T from 'three'
-import { createHall, sun, sunlight, probes, core, atlasSize, lanterns, rng } from './hall.js'
-import motesVert from './motes.vert?raw'
-import motesFrag from './motes.frag?raw'
-import common from './common.glsl?raw'
-import stoneVert from './stone.vert?raw'
-import stoneFrag from './stone.frag?raw'
-import { bounds, width as poolWidth, height as poolHeight, Impacts, pickWater, poolMask } from './ripples.js'
-import rippleFrag from './ripples.frag?raw'
-import surface from './surface.glsl?raw'
-import waterVert from './water.vert?raw'
-import waterFrag from './water.frag?raw'
-import screenVert from './screen.vert?raw'
-import depth from './depth.glsl?raw'
-import compose from './compose.frag?raw'
-import volume from './volume.frag?raw'
-import bloom from './bloom.frag?raw'
-import temporal from './temporal.frag?raw'
-import finish from './finish.frag?raw'
+import { rng } from './geometry.js'
+import motesVert from './shaders/motes.vert?raw'
+import motesFrag from './shaders/motes.frag?raw'
+import common from './shaders/common.glsl?raw'
+import stoneVert from './shaders/stone.vert?raw'
+import stoneFrag from './shaders/stone.frag?raw'
+import { createWaves } from './water.js'
+import surface from './shaders/surface.glsl?raw'
+import waterVert from './shaders/water.vert?raw'
+import waterFrag from './shaders/water.frag?raw'
+import screenVert from './shaders/screen.vert?raw'
+import depth from './shaders/depth.glsl?raw'
+import compose from './shaders/compose.frag?raw'
+import volume from './shaders/volume.frag?raw'
+import bloom from './shaders/bloom.frag?raw'
+import temporal from './shaders/temporal.frag?raw'
+import finish from './shaders/finish.frag?raw'
 
 const v3 = (...args) => new T.Vector3(...args)
 const u = (value) => ({ value })
@@ -32,23 +31,11 @@ function matrix(camera) {
   camera.updateMatrixWorld()
   return new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
 }
-export async function engine(canvas) {
-  const renderer = new T.WebGLRenderer({ canvas, powerPreference: 'high-performance', antialias: false })
-  if (!renderer.extensions.has('EXT_color_buffer_float'))
-    throw Error('HDR requires floating-point WebGL 2 render targets.')
-  const load = new T.TextureLoader()
-  const [stone, bronze, atlas, data] = await Promise.all([
-    load.loadAsync('/stone.jpg'),
-    load.loadAsync('/bronze.jpg'),
-    fetch('/irradiance.bin').then((r) =>
-      new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(),
-    ),
-    fetch('/probes.bin').then((r) => r.arrayBuffer()),
-  ])
-  stone.wrapS = stone.wrapT = T.RepeatWrapping
-  stone.anisotropy = 4
-  bronze.wrapS = bronze.wrapT = T.RepeatWrapping
-  bronze.anisotropy = 4
+export function prepareScene(renderer, world, stone, bronze, atlas, data) {
+  const { probes, atlasSize, lighting, environment, water, dust } = world
+  const { sun, sunlight, core, lamps, shadowRadius, shadowCenter } = lighting
+  const defines = { LAMP_COUNT: lamps.length }
+  if (water) defines.HAS_WATER = 1
   if (atlas.byteLength !== atlasSize * atlasSize * 4) throw Error('Missing lightmap')
   const lightmap = new T.DataTexture(new Uint8Array(atlas), atlasSize, atlasSize)
   lightmap.needsUpdate = true
@@ -60,20 +47,20 @@ export async function engine(canvas) {
   grid.minFilter = grid.magFilter = T.LinearFilter
   grid.needsUpdate = true
   const camera = new T.PerspectiveCamera(43, 1, 0.075, 85)
-  const mirrorCam = camera.clone()
-  const light = new T.OrthographicCamera(-17, 17, 17, -17, 0.1, 66)
+  const mirrorCam = water ? camera.clone() : null
+  const light = new T.OrthographicCamera(-shadowRadius, shadowRadius, shadowRadius, -shadowRadius, 0.1, 66)
   light.position
     .copy(sun)
     .multiplyScalar(31)
-    .add(v3(0, 3, 2))
-  light.lookAt(0, 3, 2)
+    .add(v3(...shadowCenter))
+  light.lookAt(...shadowCenter)
   const size = Math.min(renderer.capabilities.maxTextureSize, 3072)
   const shadow = new T.WebGLRenderTarget(size, size)
   const z = (shadow.depthTexture = new T.DepthTexture(size, size))
   z.compareFunction = T.LessEqualCompare
   z.minFilter = z.magFilter = T.LinearFilter
   const scene = new T.Scene()
-  const mirror = hdr(true),
+  const mirror = water ? hdr(true) : null,
     main = hdr(true),
     fog = hdr(),
     combined = hdr()
@@ -83,17 +70,27 @@ export async function engine(canvas) {
     minFilter: T.LinearMipmapLinearFilter,
   })
   const capture = new T.CubeCamera(0.08, 70, env)
-  capture.position.copy(core)
+  capture.position.copy(environment.center)
   const uniforms = {
     rippleMap: u(null),
-    poolBounds: u(bounds),
+    poolBounds: u(water?.bounds),
     grid: u(grid),
     gridLo: u(v3(...probes.lo)),
     gridHi: u(v3(...probes.hi)),
-    lamps: u(lanterns),
+    lamps: u(lamps),
+    lampColor: u(v3(...lighting.lampColor)),
+    lampRange: u(new T.Vector2(...(lighting.lampRange ?? [2, 8]))),
+    skyTint: u(v3(...lighting.skyTint)),
+    bulb: u(v3(...lighting.bulb)),
+    environmentCenter: u(environment.center),
+    environmentExclusion: u(environment.exclude),
+    fogDensity: u(lighting.fog),
+    fogRange: u(lighting.fogRange ?? 33),
+    dustRange: u(new T.Vector2(dust.min[1], dust.size[1])),
     sun: u(sun),
     sunlight: u(v3(...sunlight)),
     core: u(core),
+    spinCenter: u(world.focus),
     shadowAtlas: u(z),
     lightMatrix: u(matrix(light)),
     bronzeMap: u(bronze),
@@ -104,13 +101,14 @@ export async function engine(canvas) {
     mirrorMatrix: u(new T.Matrix4()),
     radiance: u(null),
     focus: u(10),
+    apertureScale: u(world.aperture ?? 1),
     sizeScale: u(1),
     frame: u(0),
     time: u(0),
     bounce: u(1),
     pass: u(0),
     shafts: u(1),
-    exposure: u(0.91),
+    exposure: u(lighting.exposure),
     steps: u(56),
     eye: u(camera.position),
     inverseProjection: u(camera.projectionMatrixInverse),
@@ -119,15 +117,16 @@ export async function engine(canvas) {
     sceneImage: u(main.texture),
     fogImage: u(fog.texture),
   }
-  const { geometry } = createHall()
-  const hall = new T.Mesh(
+  const { geometry } = world.build()
+  const mesh = new T.Mesh(
     geometry,
-    shader(surface + stoneVert, common + stoneFrag, uniforms, { side: T.DoubleSide }),
+    shader(surface + stoneVert, common + stoneFrag, uniforms, { side: T.DoubleSide, defines }),
   )
-  scene.add(hall)
+  scene.add(mesh)
   const depthOnly = shader(surface + stoneVert, 'out vec4 frag; void main(){frag=vec4(1.);}', uniforms, {
     side: T.DoubleSide,
     colorWrite: false,
+    defines,
   })
   function cast() {
     scene.overrideMaterial = depthOnly
@@ -136,7 +135,7 @@ export async function engine(canvas) {
     renderer.setRenderTarget(null)
     scene.overrideMaterial = null
   }
-  renderer.setClearColor(new T.Color(1.3, 1.68, 2.05))
+  renderer.setClearColor(new T.Color(...lighting.background))
   let bakedEnvironment
   function updateEnvironment() {
     uniforms.pass.value = 2
@@ -145,18 +144,25 @@ export async function engine(canvas) {
     uniforms.radiance.value = env.texture
     bakedEnvironment = uniforms.bounce.value
   }
-  const pool = new T.Mesh(
-    new T.PlaneGeometry(20, 28, 160, 224).rotateX(-Math.PI / 2).translate(0, 0, 1.5),
-    shader(surface + waterVert, common + surface + waterFrag, uniforms),
-  )
-  scene.add(pool)
-  const dust = new T.BufferGeometry(),
+  let pool, waves
+  if (water) {
+    const [width, depth] = water.extent
+    const [x, z] = water.center
+    pool = new T.Mesh(
+      new T.PlaneGeometry(width, depth, width * 8, depth * 8).rotateX(-Math.PI / 2).translate(x, 0, z),
+      shader(surface + waterVert, common + surface + waterFrag, uniforms),
+    )
+    scene.add(pool)
+    waves = createWaves(water, camera, mesh, renderer, post, draw)
+  }
+  const particles = new T.BufferGeometry(),
     random = rng(17751)
   const dots = []
-  for (let i = 0; i < 5300; i++) dots.push(random() * 14 - 7, random() * 8, random() * 17 - 5)
-  dust.setAttribute('position', new T.Float32BufferAttribute(dots, 3))
+  for (let i = 0; i < dust.count; i++)
+    for (let axis = 0; axis < 3; axis++) dots.push(random() * dust.size[axis] + dust.min[axis])
+  particles.setAttribute('position', new T.Float32BufferAttribute(dots, 3))
   const motes = new T.Points(
-    dust,
+    particles,
     shader(common + motesVert, motesFrag, uniforms, {
       depthWrite: false,
       transparent: true,
@@ -175,52 +181,8 @@ export async function engine(canvas) {
     quad.material = material
     renderer.render(quad, screen)
   }
-  const impacts = new Impacts()
-  const mask = new T.DataTexture(poolMask(), poolWidth, poolHeight, T.RedFormat)
-  mask.needsUpdate = true
-  function field() {
-    const t = new T.WebGLRenderTarget(poolWidth, poolHeight, {
-      type: T.HalfFloatType,
-      format: T.RGFormat,
-      depthBuffer: false,
-    })
-    renderer.initRenderTarget(t)
-    return t
-  }
-  let read = field(),
-    write = field(),
-    previousTime,
-    accumulator = 0
-  const pulses = Array.from({ length: 8 }, () => new T.Vector4())
-  const simulate = post(rippleFrag, {
-    field: u(null),
-    mask: u(mask),
-    bounds: u(bounds),
-    impacts: u(pulses),
-    count: u(0),
-  })
-  function updatePool(time) {
-    const delta = time - (previousTime ?? time)
-    previousTime = time
-    accumulator += Math.max(0, Math.min(delta, 0.1)) * 90
-    while (accumulator >= 1 - 1e-8) {
-      simulate.uniforms.count.value = impacts.advance(pulses)
-      simulate.uniforms.field.value = read.texture
-      draw(write, simulate)
-      const prior = read
-      read = write
-      write = prior
-      accumulator--
-    }
-    uniforms.rippleMap.value = read.texture
-  }
-  function splash(x, y) {
-    const hit = pickWater(camera, hall, x, y)
-    if (hit) impacts.add(hit.x, hit.z)
-    return !!hit
-  }
   const air = post(common + depth + volume),
-    resolve = post(common + depth + compose)
+    resolve = post(common + depth + world.sky + compose)
   let history = hdr(),
     result = hdr(),
     samples = 0
@@ -254,7 +216,7 @@ export async function engine(canvas) {
     result.setSize(w, h)
     samples = 0
     combined.setSize(w, h)
-    mirror.setSize(Math.ceil(w * 0.75), Math.ceil(h * 0.75))
+    mirror?.setSize(Math.ceil(w * 0.75), Math.ceil(h * 0.75))
     fog.setSize(Math.ceil(w / 2), Math.ceil(h / 2))
     for (const { scale, tmp, end } of levels) {
       tmp.setSize(Math.ceil(w / scale), Math.ceil(h / scale))
@@ -276,36 +238,40 @@ export async function engine(canvas) {
   }
   let shadowTime = -1
   function render(time, still = false) {
-    updatePool(time)
+    if (waves) uniforms.rippleMap.value = waves.updatePool(time)
     const frame = samples % 32
     uniforms.frame.value = frame
     camera.projectionMatrix.elements[8] = (2 * (halton(frame + 1, 2) - 0.5)) / main.width
     camera.projectionMatrix.elements[9] = (2 * (halton(frame + 1, 3) - 0.5)) / main.height
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
-    uniforms.focus.value = camera.position.distanceTo(core)
+    uniforms.focus.value = camera.position.distanceTo(world.focus)
     uniforms.time.value = time
     camera.updateMatrixWorld()
-    mirrorCam.copy(camera)
-    mirrorCam.position.y *= -1
-    mirrorCam.up.set(0, -1, 0)
-    const dir = camera.getWorldDirection(v3())
-    dir.y *= -1
-    mirrorCam.lookAt(dir.add(mirrorCam.position))
-    uniforms.mirrorMatrix.value.copy(matrix(mirrorCam))
-    motes.visible = pool.visible = false
+    motes.visible = false
+    if (pool) pool.visible = false
     if (time !== shadowTime) {
       cast()
       shadowTime = time
     }
     if (bakedEnvironment !== uniforms.bounce.value) updateEnvironment()
-    uniforms.mirror.value = uniforms.mirrorDepth.value = null
-    uniforms.pass.value = 1
-    renderer.setRenderTarget(mirror)
-    renderer.render(scene, mirrorCam)
-    motes.visible = pool.visible = true
+    if (pool) {
+      mirrorCam.copy(camera)
+      mirrorCam.position.y *= -1
+      mirrorCam.up.set(0, -1, 0)
+      const dir = camera.getWorldDirection(v3())
+      dir.y *= -1
+      mirrorCam.lookAt(dir.add(mirrorCam.position))
+      uniforms.mirrorMatrix.value.copy(matrix(mirrorCam))
+      uniforms.mirror.value = uniforms.mirrorDepth.value = null
+      uniforms.pass.value = 1
+      renderer.setRenderTarget(mirror)
+      renderer.render(scene, mirrorCam)
+      pool.visible = true
+      uniforms.mirror.value = mirror.texture
+      uniforms.mirrorDepth.value = mirror.depthTexture
+    }
+    motes.visible = true
     uniforms.pass.value = 0
-    uniforms.mirror.value = mirror.texture
-    uniforms.mirrorDepth.value = mirror.depthTexture
     renderer.setRenderTarget(main)
     renderer.render(scene, camera)
     draw(fog, air)
@@ -334,5 +300,35 @@ export async function engine(canvas) {
     result = prior
     samples++
   }
-  return { camera, uniforms, resize, render, renderer, reset, impacts, splash }
+  function dispose() {
+    waves?.dispose()
+    for (const resource of [
+      lightmap,
+      grid,
+      shadow,
+      mirror,
+      main,
+      fog,
+      combined,
+      env,
+      history,
+      result,
+      mesh.geometry,
+      mesh.material,
+      depthOnly,
+      pool?.geometry,
+      pool?.material,
+      particles,
+      motes.material,
+      quad.geometry,
+      air,
+      resolve,
+      aa,
+      blur,
+      grade,
+      ...levels.flatMap(({ tmp, end }) => [tmp, end]),
+    ])
+      resource?.dispose()
+  }
+  return { camera, uniforms, resize, render, renderer, reset, waves, dispose }
 }

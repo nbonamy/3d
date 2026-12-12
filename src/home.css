@@ -1,0 +1,137 @@
+@import '@fontsource/cormorant-garamond/latin-500.css';
+
+:root {
+  color-scheme: dark;
+  background: #0b0d0e;
+  color: #faf3e5;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+body {
+  margin: 0;
+}
+main {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 100vh;
+  min-height: 100svh;
+  min-height: 100dvh;
+}
+.scene {
+  --accent: #f8d89c;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: end;
+  color: inherit;
+  text-decoration: none;
+  background: #1f1a12;
+  overflow: hidden;
+  min-width: 0;
+}
+.meridian {
+  --accent: #bbd7fb;
+  background: #0d192d;
+}
+picture,
+img,
+.scene::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+picture {
+  z-index: -2;
+}
+img {
+  object-fit: cover;
+  object-position: 50% 42%;
+  transition: transform 1.45s var(--ease);
+}
+.scene::after {
+  content: '';
+  z-index: -1;
+  background: linear-gradient(to top, rgb(3 7 10 / 0.87), rgb(3 7 10 / 0.54) 14%, transparent 43%);
+  transition: opacity 0.65s var(--ease);
+}
+.caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25em;
+  padding: 1.5em max(4.5vw, env(safe-area-inset-right)) max(7.4vh, env(safe-area-inset-bottom))
+    max(4.5vw, env(safe-area-inset-left));
+  font:
+    500 clamp(2.5rem, 6.35vw, 6rem) / 1 'Cormorant Garamond',
+    Georgia,
+    serif;
+  letter-spacing: -0.036em;
+}
+svg {
+  width: clamp(2.3rem, 3.6vw, 3.65rem);
+  flex-shrink: 0;
+  stroke: currentColor;
+  fill: none;
+  margin-top: 0.12em;
+}
+circle {
+  stroke-opacity: 0.52;
+  fill: var(--accent);
+  fill-opacity: 0;
+  transition:
+    fill-opacity 0.4s var(--ease),
+    stroke-opacity 0.4s var(--ease);
+}
+path {
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke 0.3s;
+}
+.scene:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -6px;
+}
+.scene:is(:hover, :focus-visible) circle {
+  fill-opacity: 1;
+  stroke-opacity: 0;
+}
+.scene:is(:hover, :focus-visible) path {
+  stroke: #0b0d0e;
+}
+.scene:is(:hover, :focus-visible) img {
+  transform: scale(1.045);
+}
+.scene:is(:hover, :focus-visible)::after {
+  opacity: 0.9;
+}
+::selection {
+  background: #f9f0dc;
+  color: #0b0d0e;
+}
+
+@media (max-aspect-ratio: 1/1) {
+  main {
+    grid-template-columns: auto;
+    grid-template-rows: 1fr 1fr;
+  }
+  .caption {
+    font-size: clamp(2.7rem, 12vw, 5rem);
+    padding: 0.9em max(7vw, env(safe-area-inset-right)) max(4.3svh, env(safe-area-inset-bottom))
+      max(7vw, env(safe-area-inset-left));
+  }
+  svg {
+    width: clamp(2.1rem, 8.7vw, 3.2rem);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scene:is(:hover, :focus-visible) img {
+    transform: none;
+  }
+  .scene::after,
+  img,
+  circle,
+  path {
+    transition: none;
+  }
+}

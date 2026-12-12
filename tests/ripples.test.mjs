@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Vector4, PerspectiveCamera, Mesh, BoxGeometry, DoubleSide, MeshBasicMaterial } from 'three'
-import { Impacts, waterAt, pickWater, Footsteps } from '../src/ripples.js'
-import { lanterns } from '../src/hall.js'
+import { Impacts, pickWater, Footsteps } from '../engine/ripples.js'
+import { water, waterAt } from '../demos/heliostat/layout.js'
+import { lanterns } from '../demos/heliostat/hall.js'
 
 test('the pool mask excludes the plinth, walkway, stairs, walls and lanterns', () => {
   for (const [x, z] of [
@@ -32,19 +33,19 @@ test('a click hits visible water, never sky or a submerged point behind a solid 
   wall.updateMatrixWorld()
   camera.lookAt(3, 0, 4)
   camera.updateMatrixWorld()
-  assert.equal(pickWater(camera, wall, 0, 0), null)
+  assert.equal(pickWater(camera, wall, waterAt, 0, 0), null)
   camera.lookAt(3, 3, 4)
   camera.updateMatrixWorld()
-  assert.equal(pickWater(camera, wall, 0, 0), null)
+  assert.equal(pickWater(camera, wall, waterAt, 0, 0), null)
   camera.lookAt(5, 0, 5)
   camera.updateMatrixWorld()
-  const hit = pickWater(camera, wall, 0, 0)
+  const hit = pickWater(camera, wall, waterAt, 0, 0)
   assert.ok(Math.hypot(hit.x - 5, hit.z - 5) < 1e-5)
 })
 test('footfalls follow distance travelled and stay off dry ground', () => {
   function steps(frames, x) {
     const drops = []
-    const feet = new Footsteps({ x, z: 10 })
+    const feet = new Footsteps({ x, z: 10 }, waterAt)
     for (let i = 0; i <= frames; i++)
       feet.travel({ x, z: 10 - (4 * i) / frames }, (px, pz) => drops.push([px, pz]))
     for (let i = 0; i < 20; i++) feet.travel({ x, z: 6 }, () => assert.fail('stationary splash'))
@@ -60,7 +61,7 @@ test('footfalls follow distance travelled and stay off dry ground', () => {
 })
 
 test('overlapping splashes rebound, then stop emitting, with a bounded queue', () => {
-  const sources = new Impacts()
+  const sources = new Impacts(water)
   sources.ambient = false
   const pulses = Array.from({ length: 8 }, () => new Vector4())
   sources.add(0, 0)

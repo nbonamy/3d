@@ -1,4 +1,10 @@
 {
-  "samples": 768,
-  "geometry": "b5195faaa7a90c3124fa419e510796d54bfaf27cc0eaf9cd5ee7e0ba370b5800"
+  "heliostat": {
+    "samples": 768,
+    "geometry": "280197541309742906887dc3b813a42abb16ec6733a0461d8bcc16289995930e"
+  },
+  "meridian": {
+    "samples": 768,
+    "geometry": "6f652dc53bb7dd2fdf84e30c054a995fc185f0a8c1ebf64f6df2a11bb1c07725"
+  }
 }

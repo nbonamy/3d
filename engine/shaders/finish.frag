@@ -1,5 +1,5 @@
 uniform sampler2D base,halo,wide,glow;
-uniform float exposure,focus;
+uniform float exposure,focus,apertureScale;
 in vec2 st;
 out vec4 color;
 vec3 film(vec3 x){
@@ -11,7 +11,7 @@ vec3 film(vec3 x){
 // of the focus plane to keep the bronze silhouettes intact.
 vec3 lens(){
     vec4 center=texture(base,st);
-    float aperture=1.-smoothstep(5.,8.5,focus);
+    float aperture=apertureScale*(1.-smoothstep(5.,8.5,focus));
     float radius=min(.007,.027*abs(1./max(.1,center.w)-1./focus))*aperture;
     vec2 size=vec2(textureSize(base,0));
     if(radius*size.y<.55)return center.rgb;

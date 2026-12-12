@@ -1,5 +1,5 @@
 {
-  "name": "heliostat",
+  "name": "3d",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,10 +10,13 @@
     "test": "node --test tests/*.test.mjs",
     "capture": "node tests/capture.mjs",
     "pack": "npm run build && node tools/single.mjs",
-    "smoke": "node tests/smoke.mjs && node tests/water-browser.mjs",
+    "posters": "node tools/posters.mjs",
+    "gallery": "node tests/gallery-browser.mjs",
+    "smoke": "node tests/smoke.mjs && node tests/water-browser.mjs && node tests/music-browser.mjs && node tests/scenes-browser.mjs",
     "tour": "node tools/tour.mjs"
   },
   "dependencies": {
+    "@fontsource/cormorant-garamond": "^5.3.1",
     "three": "^0.187.0"
   },
   "devDependencies": {

@@ -3,7 +3,7 @@ uniform vec3 eye;
 uniform int steps;
 void main(){
     vec3 ray=mat3(toWorld)*positionAt(st);
-    float d=min(33.,length(ray));
+    float d=min(fogRange,length(ray));
     ray=normalize(ray);
     float spacing=d/float(steps),jitter=fract(hash(gl_FragCoord.xy)+frame*.61803398875);
     float sunCos=dot(ray,sun);
@@ -17,7 +17,7 @@ void main(){
         vec3 delta=core-p;
         float r2=dot(delta,delta);
         vec3 source=light*sunlight*phase*.89+sky*.86+bulb/(r2+.08)*.65;
-        scatter+=source*exp(-t*.038)*spacing*.0125;
+        scatter+=source*exp(-t*.038)*spacing*.0125*fogDensity;
     }
     color=vec4(scatter,d);
 }

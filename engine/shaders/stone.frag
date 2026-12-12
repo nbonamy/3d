@@ -6,7 +6,12 @@ uniform samplerCube radiance;
 uniform sampler2D mirror,mirrorDepth;
 uniform mat4 mirrorMatrix;
 uniform int pass;
-uniform vec3 lamps[8];
+uniform vec3 environmentCenter;
+uniform float environmentExclusion;
+#if LAMP_COUNT > 0
+uniform vec3 lamps[LAMP_COUNT], lampColor;
+uniform vec2 lampRange;
+#endif
 out vec4 color;
 
 vec3 fresnel(vec3 f0,float cosine){
@@ -53,11 +58,11 @@ vec3 wetReflection(vec3 p,vec3 v,vec3 n){
 }
 void main(){
     if(pass==1 && P.y<-.074)discard;
-    if(pass==2 && distance(P,core)<2.26)discard;
+    if(pass==2 && distance(P,environmentCenter)<environmentExclusion)discard;
     vec3 n=normalize(N)*(gl_FrontFacing?1.:-1.);
     vec3 v=normalize(cameraPosition-P);
     float kind=mat.w;
-    if(kind>5.5){
+    if(kind>5.5 && kind<6.5){
         float vein=1.-smoothstep(.0,.058,abs(coord.y-.5));
         float variation=.76+.35*noise(coord*15.)+.3*vein;
         vec3 gi=decodeGI(probe(P+vec3(0,.2,0)));
@@ -67,7 +72,7 @@ void main(){
         color=vec4(leaf,1.);
         return;
     }
-    if(kind>3.5){
+    if(kind>3.5 && kind<5.5){
         if(kind>4.5){color=vec4(mat.rgb*(3.5+.84*sin(P.y*12.)),1.);return;}
         vec3 p=(P-core);
         vec3 uvw=p*7.1;
@@ -86,22 +91,50 @@ void main(){
     float grain=sampleA.g-.765;
     float stain=texture(stoneMap,uv*.135+vec2(.2,.35)).g-.765;
     float patina=noise(uv*3.1)+noise(uv*18.)*.18+stain;
+#ifdef HAS_WATER
     float wet=1.-smoothstep(.05,max(.11,.51+stain),P.y);
-    float isMetal=step(1.5,kind);
+#else
+    float wet=0.;
+#endif
+    float isMetal=kind>1.5&&kind<3.5?1.:0.;
+    bool wood=kind>6.5&&kind<7.5;
+    bool enamel=kind>8.5;
     vec3 diffuse=mat.rgb*(1.-isMetal);
     vec3 f0=mix(vec3(.038),mat.rgb,isMetal);
     float rough=.71;
     vec2 dist=min(coord,1.-coord)*dimensions;
     float edgeDist=min(dist.x,dist.y);
     float bevel=dimensions.x>0.?max(0.,.025+grain*.024-edgeDist):0.;
-    if(isMetal<.5){
+    if(wood){
+        // Undulating growth rings and fine pores under a polished finish.
+        vec2 board=axis.y>.65?uv:uv.yx;
+        float ring=board.y*29.+noise(board*vec2(.67,4.2))*1.5+.23*noise(board*vec2(1.1,15.));
+        float grainLine=pow(.5+.5*sin(6.283*ring),4.);
+        float pore=noise(board*vec2(9.,315.));
+        float figure=noise(board*vec2(1.35,21.))-.5;
+        diffuse*=.91+.38*figure+.32*pore-.25*grainLine+.55*grain;
+        rough=clamp(.39+.12*figure+.07*grainLine+.21*grain,.2,.67);
+        n=bump(n,figure*.00073-grainLine*.000061+grain*.00052-bevel*.25);
+    }else if(enamel){
+        float wear=noise(uv*52.);
+        diffuse*=.92+grain*.21+wear*.135;
+        f0=vec3(.058,.06,.061);
+        rough=.212+wear*.047+.18*grain;
+        n=bump(n,grain*.000083+stain*.00024);
+    }else if(kind>7.5){
+        diffuse*=.96+.4*grain+.18*stain;
+        rough=.79;
+        n=bump(n,grain*.00034);
+    }else if(isMetal<.5){
         diffuse*=clamp(1.+grain*1.58+stain*.89,.17,1.56);
         diffuse*=mix(.85,1.1,patina)*(1.-wet*.49);
+#ifdef HAS_WATER
         if(axis.y<.5){
             float runs=texture(stoneMap,uv*vec2(1.11,.088)).r;
             float moss=(1.-smoothstep(.09,.78+patina*1.15,P.y))*(1.-smoothstep(.61,.89,runs));
             diffuse*=mix(vec3(.82+.21*runs),vec3(.36,.584,.338),moss);
         }
+#endif
         rough=clamp(.73-.23*kind-.36*wet+grain,.14,.93);
         n=bump(n,grain*.00175+stain*.003-bevel*.62);
     }else{
@@ -120,21 +153,25 @@ void main(){
     vec3 light=core-P;
     float d2=dot(light,light);
     c+=bulb/(.36+d2)*brdf(n,v,normalize(light),diffuse,f0,max(rough,.52));
-    for(int i=0;i<8;i++){
+#if LAMP_COUNT > 0
+    for(int i=0;i<LAMP_COUNT;i++){
         vec3 l=lamps[i]-P;
         float dist2=dot(l,l);
-        if(dist2<8.){
-            float falloff=(1.-smoothstep(2.,8.,dist2))/(dist2+.08);
-            c+=vec3(.66,.22,.043)*falloff*brdf(n,v,normalize(l),diffuse,f0,max(rough,.48));
+        if(dist2<lampRange.y){
+            float falloff=(1.-smoothstep(lampRange.x,lampRange.y,dist2))/(dist2+.08);
+            c+=lampColor*falloff*brdf(n,v,normalize(l),diffuse,f0,max(rough,.48));
         }
     }
-    if(pass!=2 && (isMetal>.5 || wet>.01)){
+#endif
+    if(pass!=2 && (isMetal>.5 || wet>.01 || wood || enamel)){
         vec3 env=textureLod(radiance,reflect(-v,n),rough*6.5).rgb;
+#ifdef HAS_WATER
         if(pass==0 && isMetal<.5 && N.y>.995 && P.y<.25){
             float film=smoothstep(.27,.84,patina-stain);
             env=mix(env,wetReflection(P,v,n),film*.86);
         }
-        c+=env*fresnel(f0,max(dot(n,v),.0))*(1.-rough*.63)*max(isMetal,wet*.6);
+#endif
+        c+=env*fresnel(f0,max(dot(n,v),.0))*(1.-rough*.63)*(wood?.61:enamel?.89:max(isMetal,wet*.6));
     }
     if(pass==1)c=mix(c,vec3(.085,.16,.2),1.-exp(-.008*distance(P,cameraPosition)));
     color=vec4(c,1.);

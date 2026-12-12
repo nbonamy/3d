@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { move, tour, presets, setView } from '../src/views.js'
+import { setView } from '../engine/camera.js'
+import { views } from '../demos/heliostat/views.js'
+const { presets, move, tour } = views
 import { PerspectiveCamera, Vector3 } from 'three'
 
 test('the camera loop closes smoothly and stays inside the hall', () => {

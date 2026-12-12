@@ -4,56 +4,77 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0b0d0e" />
-    <title>Heliostat</title>
-    <link rel="icon" href="data:," />
-    <link rel="stylesheet" href="/src/style.css" />
+    <meta
+      name="description"
+      content="Explore Heliostat, a sunlit hall of water and brass, and Meridian, a moonlit observatory. Two interactive 3D scenes in your browser."
+    />
+    <title>Heliostat &amp; Meridian · Interactive 3D scenes</title>
+    <link rel="icon" href="./orbit.svg" />
+    <link rel="stylesheet" href="./src/home.css" />
+    <script>
+      // Preserve links to the original viewer, including capture URLs.
+      const query = new URLSearchParams(location.search)
+      if (query.has('scene') || query.has('capture')) {
+        const scene = query.get('scene') === 'meridian' ? 'meridian' : 'heliostat'
+        query.delete('scene')
+        const viewer = new URL('./' + scene + '/', location.href)
+        viewer.search = query.toString()
+        location.replace(viewer)
+      }
+    </script>
   </head>
   <body>
-    <canvas
-      aria-label="Heliostat. Drag to orbit. Use WASD to walk, Shift to run, and click while walking for mouse look. Escape releases the mouse."
-    ></canvas>
-    <div id="load" role="status">HELIOSTAT</div>
-    <footer hidden>
-      <nav aria-label="Scene controls">
-        <button id="tour" aria-label="Camera tour" aria-pressed="false" title="Camera tour (T)">
-          <svg viewBox="0 0 24 24">
-            <rect x="2" y="6" width="13" height="12" rx="2" />
-            <path d="m15 10 7-4v12l-7-4" />
+    <main aria-label="Interactive 3D scenes">
+      <a href="./heliostat/" class="scene heliostat" aria-label="Explore Heliostat">
+        <picture>
+          <source
+            media="(min-aspect-ratio: 5/2), (min-aspect-ratio: 5/8) and (max-aspect-ratio: 1/1)"
+            srcset="./src/posters/heliostat-landscape.webp"
+          />
+          <source
+            media="(min-aspect-ratio: 1/1) and (max-aspect-ratio: 7/5)"
+            srcset="./src/posters/heliostat-narrow.webp"
+          />
+          <img
+            width="1440"
+            height="1600"
+            src="./src/posters/heliostat-portrait.webp"
+            alt="Sunlight on a brass armillary sphere reflected in water"
+          />
+        </picture>
+        <span class="caption">
+          <span>Heliostat</span>
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <circle cx="24" cy="24" r="23.5" />
+            <path d="M15 24h18m-7-7 7 7-7 7" />
           </svg>
-          <span>Tour</span>
-        </button>
-        <button id="next" title="Next view (C)" aria-label="Next view">
-          <svg viewBox="0 0 24 24">
-            <path d="M3 8V4h5m8 0h5v4M3 16v4h5m8 0h5v-4" />
-            <circle cx="12" cy="12" r="4.25" />
+        </span>
+      </a>
+      <a href="./meridian/" class="scene meridian" aria-label="Explore Meridian">
+        <picture>
+          <source
+            media="(min-aspect-ratio: 5/2), (min-aspect-ratio: 5/8) and (max-aspect-ratio: 1/1)"
+            srcset="./src/posters/meridian-landscape.webp"
+          />
+          <source
+            media="(min-aspect-ratio: 1/1) and (max-aspect-ratio: 7/5)"
+            srcset="./src/posters/meridian-narrow.webp"
+          />
+          <img
+            width="1440"
+            height="1600"
+            src="./src/posters/meridian-portrait.webp"
+            alt="A brass telescope under the moon in an open observatory"
+          />
+        </picture>
+        <span class="caption">
+          <span>Meridian</span>
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <circle cx="24" cy="24" r="23.5" />
+            <path d="M15 24h18m-7-7 7 7-7 7" />
           </svg>
-        </button>
-        <button id="pause" title="Pause (Space)" aria-label="Pause">
-          <svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3" /></svg>
-        </button>
-        <button
-          id="lighting"
-          aria-label="Lighting"
-          aria-expanded="false"
-          aria-controls="settings"
-          title="Lighting (L)"
-        >
-          <svg viewBox="0 0 24 24">
-            <circle cx="12" cy="12" r="5" />
-            <path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.6 1.6M18.4 18.4 20 20M4 20l1.6-1.6M18.4 5.6 20 4" />
-          </svg>
-          <span>Lighting</span>
-        </button>
-        <button id="full" title="Fullscreen (F)" aria-label="Fullscreen">
-          <svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6" /></svg>
-        </button>
-      </nav>
-      <form id="settings" hidden>
-        <label>Bounce light <input type="checkbox" id="bounce" checked /></label>
-        <label>Light shafts <input type="checkbox" id="shafts" checked /></label>
-        <label>Exposure <input type="range" id="exposure" min="-2" max="2" value="0" step=".05" /></label>
-      </form>
-    </footer>
-    <script type="module" src="/src/main.js"></script>
+        </span>
+      </a>
+    </main>
   </body>
 </html>

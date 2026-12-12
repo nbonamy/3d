@@ -1,13 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { PerspectiveCamera, Vector3 } from 'three'
-import { Walker } from '../src/walk.js'
-import { presets, setView } from '../src/views.js'
+import { Walker } from '../engine/walk.js'
+import { setView } from '../engine/camera.js'
+import { heliostat } from '../demos/heliostat/index.js'
+const { presets } = heliostat.views
 
 function start(x = 0, y = 1.6, z = 10) {
   const cam = new PerspectiveCamera(43, 1.7, 0.075, 85)
   cam.position.set(x, y, z)
-  return new Walker(cam)
+  return new Walker(cam, heliostat.navigation)
 }
 function play(w, keys, frames = 60) {
   for (const key of keys) w.press(key)
@@ -21,7 +23,7 @@ test('entering walk preserves every camera pose, including a tilted view', () =>
     const camera = new PerspectiveCamera(43, 0.6, 0.075, 85)
     setView(camera, preset)
     const direction = camera.getWorldDirection(new Vector3())
-    const walker = new Walker(camera)
+    const walker = new Walker(camera, heliostat.navigation)
     walker.look(0, 0)
     close(camera.getWorldDirection(new Vector3()).distanceTo(direction), 0)
     const before = camera.position.clone()

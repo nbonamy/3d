@@ -66,7 +66,9 @@ nav {
   border-radius: 30px;
   padding: 4px;
 }
+#gallery,
 button {
+  box-sizing: border-box;
   cursor: pointer;
   background: none;
   border: 0;
@@ -81,6 +83,47 @@ button {
   min-width: 42px;
   padding: 0 12px;
 }
+.picker {
+  position: relative;
+  gap: 0;
+  border-radius: 24px;
+  margin-right: 5px;
+}
+.picker::after {
+  content: '';
+  position: absolute;
+  right: -3px;
+  height: 18px;
+  width: 1px;
+  background: #ffedcf32;
+}
+.picker svg {
+  position: absolute;
+  pointer-events: none;
+  left: 11px;
+}
+.picker svg:last-child {
+  left: auto;
+  right: 10px;
+  width: 14px;
+}
+#scene {
+  cursor: pointer;
+  appearance: none;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  height: 39px;
+  padding: 0 29px 0 35px;
+  font: inherit;
+  border-radius: inherit;
+}
+#scene option {
+  background: #111518;
+}
+#gallery:hover,
+#gallery:focus-visible,
+.picker:hover,
 button:hover,
 button:focus-visible {
   background: #ffffff19;
@@ -90,8 +133,14 @@ button[aria-expanded='true'] {
   color: var(--gold);
   background: #e8bb7319;
 }
+#music[aria-pressed='true'] .mute,
+#music[aria-pressed='false'] .waves {
+  display: none;
+}
+#gallery:focus-visible,
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+.picker:has(select:focus-visible) {
   outline: 2px solid var(--gold);
   outline-offset: 1px;
 }
@@ -135,7 +184,16 @@ input[type='checkbox'] {
   width: 17px;
   height: 17px;
 }
-@media (max-width: 420px) {
+@media (max-width: 550px) {
+  #scene {
+    width: 38px;
+    padding: 0;
+    opacity: 0;
+  }
+  .picker svg:last-child {
+    display: none;
+  }
+  #gallery,
   button {
     padding: 0 10px;
     min-width: 38px;
@@ -150,6 +208,18 @@ input[type='checkbox'] {
     right: 50%;
     transform: translateX(50%);
     max-width: 94vw;
+  }
+}
+@media (max-width: 339px) {
+  #gallery,
+  button,
+  #scene {
+    min-width: 35px;
+    width: 35px;
+    padding: 0;
+  }
+  .picker svg {
+    left: 9px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

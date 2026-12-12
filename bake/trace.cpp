@@ -111,8 +111,7 @@ struct Light{
     Light operator+(Light b)const{return {rgb+b.rgb,sky+b.sky};}
     Light operator*(float w)const{return {rgb*w,sky*w};}
 };
-V sun,solar,core;
-constexpr V skyColor{.40,.95,1.55},lamp{3.8,1.41,.325};
+V sun,solar,core,skyColor,lamp;
 Light gather(V p,V normal,int spp,uint32_t key){
     Sampler r{(key+1)*2654435769u};
     Light sum{};
@@ -155,13 +154,13 @@ Pixel encode(Light c){
 int main(int argc,char **argv){
     if(argc!=3)return 1;
     int spp=clamp(atoi(argv[1]),1,4096),threads=clamp(atoi(argv[2]),1,32);
-    ifstream in(".bake/scene.f32",ios::binary);
+    ifstream in("scene.f32",ios::binary);
     in.exceptions(ios::failbit | ios::badbit);
     auto f=[&](){float x;in.read((char*)&x,4);return x;};
     auto num=[&](){return int(f());};
     auto vec=[&](){return V{f(),f(),f()};};
     int size=num(),nCharts=num(),nt=num();
-    sun=vec();solar=vec();core=vec();
+    sun=vec();solar=vec();core=vec();skyColor=vec();lamp=vec();
     V low=vec(),high=vec();
     int nx=num(),ny=num(),nz=num();
     vector<Chart> charts;
@@ -210,6 +209,6 @@ int main(int argc,char **argv){
         ofstream out(path,ios::binary);out.exceptions(ios::badbit|ios::failbit);
         out.write((const char*)data.data(),data.size()*sizeof(Pixel));
     };
-    save(".bake/atlas.rgba",atlas);save(".bake/grid.rgba",grid);
+    save("atlas.rgba",atlas);save("grid.rgba",grid);
     cerr<<grid.size()<<" probes. Bake complete.\n";
 }

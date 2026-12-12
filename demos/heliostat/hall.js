@@ -1,6 +1,6 @@
 import { garden } from './garden.js'
 import * as T from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { createBuilder, rng } from '../../engine/geometry.js'
 
 export const atlasSize = 1024
 export const sun = new T.Vector3(-1.08, 1, 0.195).normalize()
@@ -18,28 +18,6 @@ export const lanterns = [-1, 1].flatMap((s) =>
     [1.45, 12.6, 0.38],
   ].map(([x, z, h]) => vector(x * s, h + 0.196, z)),
 )
-export function rng(seed) {
-  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
-}
-
-export function pack(charts) {
-  let x = 0,
-    y = 0,
-    row = 0
-  for (const c of charts.sort((a, b) => b.h - a.h || b.w - a.w)) {
-    if (x + c.w + 2 > atlasSize) {
-      x = 0
-      y += row
-      row = 0
-    }
-    if (y + c.h + 2 > atlasSize || c.w + 2 > atlasSize) throw new Error('Atlas overflow')
-    c.x = x + 1
-    c.y = y + 1
-    x += c.w + 2
-    row = Math.max(row, c.h + 2)
-  }
-}
-
 // RGB is linear diffuse albedo or conductor F0. The fourth value selects a shader.
 const lime = [0.455, 0.445, 0.38, 0],
   ash = [0.22, 0.227, 0.2, 0],
@@ -50,57 +28,7 @@ const bronze = [0.54, 0.255, 0.074, 2],
 const sunstone = [1, 0.42, 0.085, 4],
   ember = [1, 0.28, 0.046, 5]
 export function createHall() {
-  const parts = [],
-    charts = [],
-    random = rng(1881)
-  let vertex = 0,
-    traceCount = 0,
-    spin = [0, 1, 0, 0]
-  function add(g, mat, density = 0) {
-    const { position, normal } = g.attributes,
-      count = position.count
-    const lm = new T.BufferAttribute(new Float32Array(count * 2).fill(-1), 2)
-    const pigment = new T.BufferAttribute(new Float32Array(count * 4), 4)
-    const edge = new T.BufferAttribute(new Float32Array(count * 2), 2)
-    const rotation = new T.BufferAttribute(new Float32Array(count * 4), 4)
-    for (let i = 0; i < count; i++) rotation.setXYZW(i, ...spin)
-    g.setAttribute('spin', rotation)
-    if (mat) {
-      const tint = mat[3] < 2 ? 0.85 + random() * 0.29 : 1
-      for (let i = 0; i < count; i++) pigment.setXYZW(i, mat[0] * tint, mat[1] * tint, mat[2] * tint, mat[3])
-    }
-    if (density) {
-      const read = (i) => new T.Vector3().fromBufferAttribute(position, i)
-      for (let i = 0; i < 24; i += 4) {
-        const p = read(i),
-          u = read(i + 1).sub(p),
-          v = read(i + 2).sub(p)
-        const n = new T.Vector3().fromBufferAttribute(normal, i)
-        const w = Math.max(2, Math.ceil(u.length() * density) + 1)
-        const h = Math.max(2, Math.ceil(v.length() * density) + 1)
-        charts.push({ p, u, v, n, w, h, offset: vertex + i })
-        for (let j = 0; j < 4; j++) edge.setXY(i + j, u.length(), v.length())
-      }
-    }
-    g.setAttribute('lm', lm)
-    if (mat) g.setAttribute('pigment', pigment)
-    g.setAttribute('edge', edge)
-    vertex += count
-    parts.push(g)
-  }
-  function box(x, y, z, w, h, d, m = lime, density = 7, angle = 0) {
-    add(new T.BoxGeometry(w, h, d).rotateY(angle).translate(x, y, z), m, density)
-  }
-  function drum(r, y, h, m, top = r, x = 0, z = 0, segments = 96) {
-    add(new T.CylinderGeometry(top, r, h, segments).translate(x, y, z), m)
-  }
-  function wire(a, b, r, m, sides = 10) {
-    const g = new T.CylinderGeometry(r, r, a.distanceTo(b), sides, 1, true)
-    g.applyQuaternion(new T.Quaternion().setFromUnitVectors(up, b.clone().sub(a).normalize()))
-    add(g.translate(...a.clone().lerp(b, 0.5).toArray()), m)
-  }
-  const ball = (p, r, m, n = 24) => add(new T.SphereGeometry(r, n, n / 2).translate(...p.toArray()), m)
-
+  const { add, box, drum, wire, ball, random, spin, endStatic, finish } = createBuilder(atlasSize, 1881)
   // A north gallery, interrupted by a monumental screen. Gaps go all the way to the sky.
   box(0, -0.4, 1, 24, 0.6, 30, basalt, 4)
   for (const side of [-1, 1]) {
@@ -171,7 +99,7 @@ export function createHall() {
   drum(0.98, 0.79, 0.09, black, 0.83)
   drum(0.24, 0.986, 0.35, bronze, 0.15)
   // Traced geometry ends here. Filigree and emissive objects use the volume probes.
-  traceCount = parts.reduce((n, g) => n + g.index.count, 0)
+  endStatic()
 
   // Seal the recessed joints against the open sky behind the screen.
   box(0, 4.82, -7.24, 6.27, 10, 0.19, basalt, 0)
@@ -262,13 +190,13 @@ export function createHall() {
     }
   }
   band(2.08, 0.088, 0.078, tilt(0, -0.15, 0), 180, bronze)
-  spin = [0, 1, 0, 0.082]
+  spin([0, 1, 0, 0.082])
   band(1.815, 0.077, 0.059, tilt(0.2, 1.16, -0.5), 96, bronze)
-  spin = [1, 0, 0, -0.057]
+  spin([1, 0, 0, -0.057])
   band(1.535, 0.06, 0.055, tilt(1.26, 0.18, 0.42), 96, black)
-  spin = [0, 0, 1, 0.064]
+  spin([0, 0, 1, 0.064])
   band(1.31, 0.046, 0.04, tilt(-0.76, -0.22, -0.6), 60, bronze)
-  spin = [0, 1, 0, 0]
+  spin([0, 1, 0, 0])
   ring(1.055, 0.014, gold, tilt(0.14, 0.08, 0))
   ring(1.019, 0.008, gold, tilt(0.14, 0.08, 0))
   for (let s of [-1, 1]) {
@@ -291,10 +219,10 @@ export function createHall() {
       .applyQuaternion(q)
       .add(core)
     ring(r, 0.009, gold, q)
-    spin = [...vector(0, 0, 1).applyQuaternion(q).toArray(), 0.235 / r]
+    spin([...vector(0, 0, 1).applyQuaternion(q).toArray(), 0.235 / r])
     ball(p, size, black)
     ring(size, 0.008, gold, tilt(0.97, 0, -0.28), p, 6)
-    spin = [0, 1, 0, 0]
+    spin([0, 1, 0, 0])
   }
   ball(core, 0.605, sunstone, 64)
   // Low warm lamps and fins set a human scale against the tall masonry.
@@ -356,15 +284,5 @@ export function createHall() {
     drum(0.049, 0.179, 0.018, gold, 0.037, 0, z, 12)
   }
   add(garden(rng(91471)), null)
-  pack(charts)
-  const geometry = mergeGeometries(parts)
-  const { lm } = geometry.attributes
-  for (const { x, y, w, h, offset } of charts)
-    for (let j = 0; j < 4; j++)
-      lm.setXY(
-        offset + j,
-        (x + 0.5 + (j % 2) * (w - 1)) / atlasSize,
-        (y + 0.5 + (j >> 1) * (h - 1)) / atlasSize,
-      )
-  return { geometry, charts, traceCount }
+  return finish()
 }

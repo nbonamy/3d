@@ -1,26 +1,18 @@
-import { Plane, Raycaster, Vector3, Vector4 } from 'three'
-import { lanterns } from './hall.js'
+import { Plane, Raycaster, Vector3 } from 'three'
 
-// Pool coordinates in metres. Keep the causeway solid across its narrow seams.
-export function waterAt(x, z) {
-  const ax = Math.abs(x)
-  if (ax > 7.76 || z < -6 || z > 14.95 || x * x + z * z < 2.67 ** 2) return false
-  if (ax < 1.16 && z > 2.62 && z < 14.4) return false
-  if (ax > 3.92 && z < -3.59) return false
-  return !lanterns.some((p) => Math.abs(p.x - x) < 0.19 && Math.abs(p.z - z) < 0.19)
-}
 const level = new Plane(new Vector3(0, 1, 0), 0)
-export function pickWater(camera, hall, x, y) {
+export function pickWater(camera, geometry, waterAt, x, y) {
   const ray = new Raycaster()
   ray.setFromCamera({ x, y }, camera)
   const hit = ray.ray.intersectPlane(level, new Vector3())
   if (!hit || !waterAt(hit.x, hit.z)) return null
   ray.far = camera.position.distanceTo(hit) - 0.003
-  return ray.intersectObject(hall, false).length ? null : hit
+  return ray.intersectObject(geometry, false).length ? null : hit
 }
 
 export class Footsteps {
-  constructor(position) {
+  constructor(position, waterAt) {
+    this.waterAt = waterAt
     this.x = position.x
     this.z = position.z
     this.next = 0.13
@@ -34,7 +26,7 @@ export class Footsteps {
     while (this.next <= d) {
       const px = this.x + (dx * this.next + dz * this.side) / d
       const pz = this.z + (dz * this.next - dx * this.side) / d
-      if (waterAt(px, pz)) drop(px, pz)
+      if (this.waterAt(px, pz)) drop(px, pz)
       this.side *= -1
       this.next += 0.78
     }
@@ -44,42 +36,34 @@ export class Footsteps {
   }
 }
 
-// One grid cell spans 1/32 m. The two buffers alternate at a fixed rate so the
-// propagation speed is independent of display refresh and temporal AA samples.
-export const cells = 32,
-  width = 16 * cells,
-  height = 22 * cells
-export const bounds = new Vector4(-8, -7, 16, 22)
-export function poolMask() {
+export function poolMask({ bounds, cells, waterAt }) {
+  const width = bounds.z * cells,
+    height = bounds.w * cells
   const data = new Uint8Array(width * height)
   for (let j = 0; j < height; j++)
     for (let i = 0; i < width; i++)
       data[j * width + i] = waterAt(bounds.x + (i + 0.5) / cells, bounds.y + (j + 0.5) / cells) ? 255 : 0
-  return data
+  return { data, width, height }
 }
 
-const drips = [
-  [3.42, 7.4],
-  [-3.76, 3.65],
-  [4.63, 1.92],
-  [-4.27, 9.1],
-  [2.68, 6.1],
-  [-6.24, -1.2],
-]
 export class Impacts {
   tick = 0
   nextDrip = 32
   source = 0
   active = []
   ambient = true
+  constructor({ waterAt, drips }) {
+    this.waterAt = waterAt
+    this.drips = drips
+  }
   add(x, z, strength = 1) {
-    if (!waterAt(x, z)) return
+    if (!this.waterAt(x, z)) return
     if (this.active.length >= 8) this.active.shift()
     this.active.push({ x, z, strength, start: this.tick })
   }
   advance(pulses) {
-    if (this.ambient && this.tick >= this.nextDrip) {
-      const [x, z] = drips[this.source++ % drips.length]
+    if (this.ambient && this.drips.length && this.tick >= this.nextDrip) {
+      const [x, z] = this.drips[this.source++ % this.drips.length]
       this.add(x, z, 0.77)
       this.nextDrip = this.tick + 215 + ((this.source * 73) % 129)
     }

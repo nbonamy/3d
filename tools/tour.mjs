@@ -2,12 +2,15 @@ import { launch, local } from '../tests/browser.mjs'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdirSync } from 'node:fs'
+import { findScene } from '../demos/index.js'
+const world = findScene(process.env.SCENE)
 
 const w = Number(process.env.W || 1920),
   h = Number(process.env.H || 1080)
 const fps = 24,
   samples = Number(process.env.SAMPLES || 6),
-  duration = Number(process.env.SECONDS_TO_RENDER || 54)
+  duration = Number(process.env.SECONDS_TO_RENDER || world.views.duration)
+const fade = Math.min(5, duration / 3)
 const { browser, page, errors } = await launch(w, h)
 mkdirSync('renders', { recursive: true })
 const encode = spawn(
@@ -24,6 +27,22 @@ const encode = spawn(
     'mjpeg',
     '-i',
     'pipe:0',
+    '-stream_loop',
+    '-1',
+    '-i',
+    'public/first-light.mp3',
+    '-map',
+    '0:v:0',
+    '-map',
+    '1:a:0',
+    '-t',
+    String(duration),
+    '-af',
+    `afade=t=out:st=${duration - fade}:d=${fade}`,
+    '-c:a',
+    'aac',
+    '-b:a',
+    '192k',
     '-vf',
     'scale=in_range=full:out_range=limited:in_color_matrix=bt601:out_color_matrix=bt709,format=yuv420p',
     '-colorspace',
@@ -42,14 +61,14 @@ const encode = spawn(
     'fast',
     '-movflags',
     '+faststart',
-    process.env.OUT || 'renders/Heliostat.mp4',
+    process.env.OUT || 'renders/' + world.title + '.mp4',
   ],
   { stdio: ['pipe', 'ignore', 'inherit'] },
 )
 const done = once(encode, 'close')
 const start = performance.now()
 try {
-  await page.goto(local + '?capture')
+  await page.goto(local + '?capture&scene=' + world.id)
   await page.waitForFunction(() => window.app !== undefined)
   await page.evaluate(() => {
     window.app.resize(innerWidth, innerHeight)

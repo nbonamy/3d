@@ -1,24 +1,43 @@
 import { serialize, digest } from './geometry.mjs'
+import { findScene } from '../demos/index.js'
 import { execFileSync } from 'node:child_process'
 import { writeFileSync, readFileSync, mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { availableParallelism } from 'node:os'
 
-mkdirSync('.bake', { recursive: true })
-const scene = serialize()
-const samples = Number(process.argv[2] || 768)
-if (!Number.isInteger(samples) || samples < 1 || samples > 4096)
-  throw Error('Expected 1 to 4096 samples per texel')
-writeFileSync('.bake/scene.f32', scene)
+// With no scene id, keep "npm run bake -- 64" for a quick first-scene bake.
+const args = process.argv.slice(2)
+const scene = findScene(args[0] && !Number.isFinite(Number(args[0])) ? args.shift() : undefined)
+const samples = Number(args[0] ?? 768)
+if (args.length > 1 || !Number.isInteger(samples) || samples < 1 || samples > 4096)
+  throw Error('Usage: npm run bake -- [scene] [samples from 1 to 4096]')
+const data = serialize(scene)
+const cwd = '.bake/' + scene.id
+mkdirSync(cwd, { recursive: true })
+writeFileSync(cwd + '/scene.f32', data)
 execFileSync(
   process.env.CXX || 'c++',
-  ['-std=c++17', '-O3', '-pthread', 'bake/trace.cpp', '-o', '.bake/trace'],
+  ['-std=c++17', '-O3', '-pthread', 'bake/trace.cpp', '-o', cwd + '/trace'],
   { stdio: 'inherit' },
 )
-execFileSync('.bake/trace', [String(samples), String(Math.min(8, availableParallelism()))], {
+execFileSync('./trace', [String(samples), String(Math.min(8, availableParallelism()))], {
+  cwd,
   stdio: 'inherit',
 })
+
 // Keep RGB when sky visibility is zero. Browser image decoders can premultiply RGBA.
-writeFileSync('public/irradiance.bin', gzipSync(readFileSync('.bake/atlas.rgba')))
-writeFileSync('public/probes.bin', readFileSync('.bake/grid.rgba'))
-writeFileSync('bake/manifest.json', JSON.stringify({ samples, geometry: digest(scene) }, null, 2) + '\n')
+const atlas = readFileSync(cwd + '/atlas.rgba')
+const grid = readFileSync(cwd + '/grid.rgba')
+if (atlas.length !== scene.atlasSize ** 2 * 4 || grid.length !== scene.probes.dims.reduce((n, d) => n * d, 4))
+  throw Error('Incorrect bake size')
+function save(url, bytes) {
+  const path = 'public' + url
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, bytes)
+}
+save(scene.assets.irradiance, gzipSync(atlas))
+save(scene.assets.probes, grid)
+const manifest = JSON.parse(readFileSync('bake/manifest.json'))
+manifest[scene.id] = { samples, geometry: digest(data) }
+writeFileSync('bake/manifest.json', JSON.stringify(manifest, null, 2) + '\n')
