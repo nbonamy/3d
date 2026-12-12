@@ -1,0 +1,26 @@
+in vec4 pigment,spin;
+uniform float time;
+uniform vec3 core;
+out vec3 localP,localN;
+in vec2 lm,edge;
+out vec3 P,N;
+out vec4 mat;
+out vec2 atlasUV,dimensions,coord;
+void main(){
+    localP=position;
+    localN=normal;
+    P=position;
+    N=normal;
+    if(spin.w!=0.){
+        float t=spin.w*time;
+        float c=cos(t),s=sin(t);
+        vec3 a=spin.xyz,p=position-core;
+        P=core+p*c+cross(a,p)*s+a*dot(a,p)*(1.-c);
+        N=N*c+cross(a,N)*s+a*dot(a,N)*(1.-c);
+    }
+    mat=pigment;
+    atlasUV=lm;
+    dimensions=edge;
+    coord=uv;
+    gl_Position=projectionMatrix*viewMatrix*vec4(P,1.);
+}
