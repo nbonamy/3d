@@ -18,6 +18,7 @@ void main(){
         P=core+p*c+cross(a,p)*s+a*dot(a,p)*(1.-c);
         N=N*c+cross(a,N)*s+a*dot(a,N)*(1.-c);
     }
+    if(pigment.w>5.5&&position.y<.06)P.y+=surface(P.xz);
     mat=pigment;
     atlasUV=lm;
     dimensions=edge;

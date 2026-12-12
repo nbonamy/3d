@@ -1,3 +1,4 @@
+import { Footsteps } from './ripples.js'
 import { Walker } from './walk.js'
 import { engine } from './renderer.js'
 import { move, presets, tour, setView } from './views.js'
@@ -28,7 +29,8 @@ async function start() {
     touring = false,
     settled = 0,
     previous = 0
-  let walker = null
+  let walker = null,
+    feet = null
   const locked = () => document.pointerLockElement === canvas
   function beginWalk() {
     if (walker) return
@@ -36,6 +38,7 @@ async function start() {
     goal = current
     setView(camera, current)
     walker = new Walker(camera)
+    feet = new Footsteps(camera.position)
     settings(false)
     invalidate()
   }
@@ -76,6 +79,10 @@ async function start() {
       settled = 0
     }
     const moving = walker?.update(dt)
+    if (walker)
+      feet.travel(camera.position, (x, z) => {
+        if (!paused) app.impacts.add(x, z, 0.82)
+      })
     if (moving) settled = 0
     if (paused && current === goal && !moving) {
       if (settled >= 12) return
@@ -161,6 +168,7 @@ async function start() {
   })
   const pointers = new Map()
   let clickStart = null
+  let hitWater = false
   function look(dx, dy) {
     walker.look(dx * 0.0022, -dy * 0.0022)
     settled = 0
@@ -179,8 +187,12 @@ async function start() {
     if (walker && locked()) look(e.movementX, e.movementY)
   })
   canvas.onpointerdown = (e) => {
-    if (locked()) return
-    clickStart = walker && e.pointerType === 'mouse' && e.button === 0 ? [e.clientX, e.clientY] : null
+    if (locked()) {
+      if (e.button === 0 && !paused) app.splash(0, 0)
+      return
+    }
+    hitWater = false
+    clickStart = pointers.size === 0 && e.button === 0 ? [e.clientX, e.clientY] : null
     settings(false)
     canvas.setPointerCapture(e.pointerId)
     pointers.set(e.pointerId, [e.clientX, e.clientY])
@@ -197,9 +209,16 @@ async function start() {
     } else manual(((x - a) * 3) / innerWidth, ((b - y) * 7) / innerHeight, 1)
     pointers.set(e.pointerId, [a, b])
   }
-  canvas.onpointerup = async () => {
-    if (!walker || !clickStart || locked()) return
+  canvas.onpointerup = async (e) => {
+    if (!clickStart || locked()) return
     clickStart = null
+    const rect = canvas.getBoundingClientRect()
+    if (!paused)
+      hitWater = app.splash(
+        (2 * (e.clientX - rect.left)) / rect.width - 1,
+        1 - (2 * (e.clientY - rect.top)) / rect.height,
+      )
+    if (!walker || e.pointerType !== 'mouse') return
     try {
       await canvas.requestPointerLock?.()
     } catch {
@@ -216,7 +235,9 @@ async function start() {
     }
     manual(0, 0, Math.exp(e.deltaY * (e.ctrlKey ? 0.007 : 0.0012)))
   }
-  canvas.ondblclick = () => choose(0)
+  canvas.ondblclick = () => {
+    if (!locked() && !hitWater) choose(0)
+  }
   const walkKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD'])
   const shifts = new Set()
   window.onkeyup = (e) => {

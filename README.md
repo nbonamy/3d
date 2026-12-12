@@ -1,6 +1,6 @@
 # Heliostat
 
-Open **Heliostat.html** directly in a WebGL 2 browser with floating-point render targets. It works offline. Drag to orbit, scroll or pinch to approach, and double-click to reset the view. Move the pointer or tap the scene to reveal the controls.
+Open **Heliostat.html** directly in a WebGL 2 browser with floating-point render targets. It works offline. Drag to orbit, scroll or pinch to approach, and double-click away from the water to reset the view. Move the pointer or tap the scene to reveal the controls.
 
 | Key | Action |
 | --- | --- |
@@ -14,6 +14,8 @@ Open **Heliostat.html** directly in a WebGL 2 browser with floating-point render
 | A / D | Strafe left or right |
 | Shift | Hold to run |
 
+Click or tap the water to send ripples across the pool. Wading makes a wake. With the mouse captured, aim the center of the view at the water and click.
+
 Start walking with WASD from any view. Drag to look around or click once while in walk mode to capture the mouse. Press Escape to release it. Choose a numbered view to return to orbit controls.
 
 The PNGs and silent MP4 in `renders/` come from the WebGL renderer. `Bounce-on.png` and `Bounce-off.png` use the same camera, animation time and exposure.
@@ -23,7 +25,7 @@ The PNGs and silent MP4 in `renders/` come from the WebGL renderer. `Bounce-on.p
 Use Node 22.12 or newer. The lightmaps are included. Run `npm ci` and `npm run dev` for live edits. Run `npm run pack` to rebuild both the static site in `dist/` and the standalone HTML.
 
 - `npm test` checks the atlas, baked geometry fingerprint, light buffers, camera path and framing.
-- `npx playwright install chromium --only-shell` installs the capture browser. After packing, `npm run smoke` tests the offline file, controls, motion, lighting and portrait layout.
+- `npx playwright install chromium --only-shell` installs the capture browser. After packing, `npm run smoke` tests the offline file, controls, motion, lighting and portrait layout. It also compares matching frames to verify that clicks and taps send a wave outward.
 - `npm run capture` saves a 4K still. Set W, H and SAMPLES to change resolution or subpixel sampling.
 - `npm run tour` records the camera path at 1920×1080, 24 fps with six time samples per frame. Requires FFmpeg with libx264 on PATH.
 

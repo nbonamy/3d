@@ -5,6 +5,9 @@ import motesFrag from './motes.frag?raw'
 import common from './common.glsl?raw'
 import stoneVert from './stone.vert?raw'
 import stoneFrag from './stone.frag?raw'
+import { bounds, width as poolWidth, height as poolHeight, Impacts, pickWater, poolMask } from './ripples.js'
+import rippleFrag from './ripples.frag?raw'
+import surface from './surface.glsl?raw'
 import waterVert from './water.vert?raw'
 import waterFrag from './water.frag?raw'
 import screenVert from './screen.vert?raw'
@@ -82,6 +85,8 @@ export async function engine(canvas) {
   const capture = new T.CubeCamera(0.08, 70, env)
   capture.position.copy(core)
   const uniforms = {
+    rippleMap: u(null),
+    poolBounds: u(bounds),
     grid: u(grid),
     gridLo: u(v3(...probes.lo)),
     gridHi: u(v3(...probes.hi)),
@@ -115,9 +120,12 @@ export async function engine(canvas) {
     fogImage: u(fog.texture),
   }
   const { geometry } = createHall()
-  const hall = new T.Mesh(geometry, shader(stoneVert, common + stoneFrag, uniforms, { side: T.DoubleSide }))
+  const hall = new T.Mesh(
+    geometry,
+    shader(surface + stoneVert, common + stoneFrag, uniforms, { side: T.DoubleSide }),
+  )
   scene.add(hall)
-  const depthOnly = shader(stoneVert, 'out vec4 frag; void main(){frag=vec4(1.);}', uniforms, {
+  const depthOnly = shader(surface + stoneVert, 'out vec4 frag; void main(){frag=vec4(1.);}', uniforms, {
     side: T.DoubleSide,
     colorWrite: false,
   })
@@ -138,8 +146,8 @@ export async function engine(canvas) {
     bakedEnvironment = uniforms.bounce.value
   }
   const pool = new T.Mesh(
-    new T.PlaneGeometry(20, 28).rotateX(-Math.PI / 2).translate(0, 0, 1.5),
-    shader(waterVert, common + waterFrag, uniforms),
+    new T.PlaneGeometry(20, 28, 160, 224).rotateX(-Math.PI / 2).translate(0, 0, 1.5),
+    shader(surface + waterVert, common + surface + waterFrag, uniforms),
   )
   scene.add(pool)
   const dust = new T.BufferGeometry(),
@@ -166,6 +174,50 @@ export async function engine(canvas) {
     renderer.setRenderTarget(target)
     quad.material = material
     renderer.render(quad, screen)
+  }
+  const impacts = new Impacts()
+  const mask = new T.DataTexture(poolMask(), poolWidth, poolHeight, T.RedFormat)
+  mask.needsUpdate = true
+  function field() {
+    const t = new T.WebGLRenderTarget(poolWidth, poolHeight, {
+      type: T.HalfFloatType,
+      format: T.RGFormat,
+      depthBuffer: false,
+    })
+    renderer.initRenderTarget(t)
+    return t
+  }
+  let read = field(),
+    write = field(),
+    previousTime,
+    accumulator = 0
+  const pulses = Array.from({ length: 8 }, () => new T.Vector4())
+  const simulate = post(rippleFrag, {
+    field: u(null),
+    mask: u(mask),
+    bounds: u(bounds),
+    impacts: u(pulses),
+    count: u(0),
+  })
+  function updatePool(time) {
+    const delta = time - (previousTime ?? time)
+    previousTime = time
+    accumulator += Math.max(0, Math.min(delta, 0.1)) * 90
+    while (accumulator >= 1 - 1e-8) {
+      simulate.uniforms.count.value = impacts.advance(pulses)
+      simulate.uniforms.field.value = read.texture
+      draw(write, simulate)
+      const prior = read
+      read = write
+      write = prior
+      accumulator--
+    }
+    uniforms.rippleMap.value = read.texture
+  }
+  function splash(x, y) {
+    const hit = pickWater(camera, hall, x, y)
+    if (hit) impacts.add(hit.x, hit.z)
+    return !!hit
   }
   const air = post(common + depth + volume),
     resolve = post(common + depth + compose)
@@ -224,6 +276,7 @@ export async function engine(canvas) {
   }
   let shadowTime = -1
   function render(time, still = false) {
+    updatePool(time)
     const frame = samples % 32
     uniforms.frame.value = frame
     camera.projectionMatrix.elements[8] = (2 * (halton(frame + 1, 2) - 0.5)) / main.width
@@ -281,5 +334,5 @@ export async function engine(canvas) {
     result = prior
     samples++
   }
-  return { camera, uniforms, resize, render, renderer, reset }
+  return { camera, uniforms, resize, render, renderer, reset, impacts, splash }
 }
