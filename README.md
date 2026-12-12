@@ -25,6 +25,29 @@ Start walking with WASD from any view. Drag to look around or click once while w
 
 *First Light*, a quiet piano piece, starts when you first interact with the scene. Use the speaker button or M to control it independently of motion.
 
+## Rendering stack
+
+[@Dimillian’s original tweet](https://x.com/Dimillian/status/2131676819099361417) about [Afterlight](https://afterlight-piscine-des-ormes.openai.chatgpt.site/) inspired the way Heliostat and Meridian combine precomputed lighting with real-time rendering.
+
+Both demos build their [geometry in JavaScript](demos/) and use Three.js for cameras, GPU buffers and WebGL 2. A [C++ path tracer](bake/trace.cpp) bakes up to three diffuse light bounces into lightmaps and a grid of light probes. In the browser, [custom GLSL shaders](engine/shaders/) handle material shading, soft shadows, volumetric light shafts and HDR tone mapping.
+
+<details>
+<summary>Read the original Afterlight tweet by @Dimillian</summary>
+
+> Here is probably the most impressive demo you can experience right in your browser, built with GPT-6.3 Astra. My initial goal was to make it implement a cleanroom version of global illumination, but we went much further. Welcome to Afterlight!
+>
+> https://afterlight-piscine-des-ormes.openai.chatgpt.site
+>
+> This is a custom engine, use three.js for some base components like camera and GPU buffers, then it's C++ for multi bounce diffuse GI, GLSL for material shading and BRDF, custom HDR, custom volumetric lightning.
+>
+> I always loved GI because it can really transform a scene, and proper lightning and materials is 80% at how you get at a breathtaking picture. Just amazed at how far GPT-6.3 can really push a custom implementation.
+>
+> In term of assets it used imagen to create a bunch of textures map by itself and then its adding wear, tears and noise in code. All the other 3D models and assets are purely in code, no blender or any other modeling tools used.
+>
+> And this is just a 3H persistent job with some steering to get more details, effect etc... but nothing crazy!
+
+</details>
+
 ## Development
 
 Use Node 22.12 or newer. Run `npm ci` and `npm run dev`. Open `/` for the gallery, `/heliostat/` for Heliostat or `/meridian/` for Meridian. The lighting files are included.
