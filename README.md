@@ -1,6 +1,17 @@
 # Heliostat and Meridian
 
-## [Built with Korus](https://meetkorus.dev/)
+<p align="center">
+  <a href="https://meetkorus.dev/">
+    <picture>
+      <source media="(max-width: 640px)" srcset=".github/korus-mobile.webp" />
+      <img src=".github/korus.webp" width="100%" alt="Built with Korus · See how it works" />
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  I built the engine and both scenes with Codex in <a href="https://meetkorus.dev/"><strong>Korus</strong></a>, right down to the ripples under your feet.
+</p>
 
 Open [the gallery](https://bonamy.fr/3d/) in a WebGL 2 browser with floating-point render targets. Select either image to enter the scene. Use the back arrow to return to the gallery. The standalone **Heliostat.html** includes both scenes and the music offline. Use the scene picker or **N** to switch without interrupting the score.
 
