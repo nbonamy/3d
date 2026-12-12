@@ -5,12 +5,13 @@ void main(){
     vec3 ray=mat3(toWorld)*positionAt(st);
     float d=min(fogRange,length(ray));
     ray=normalize(ray);
-    float spacing=d/float(steps),jitter=fract(hash(gl_FragCoord.xy)+frame*.61803398875);
+    vec2 segment=fogInterval(eye,ray,d);
+    float spacing=segment.y/float(steps),jitter=fract(hash(gl_FragCoord.xy)+frame*.61803398875);
     float sunCos=dot(ray,sun);
     float phase=.36+.11/pow(max(.05,1.3-1.1*sunCos),1.5);
     vec3 scatter=vec3(0.);
     for(int i=0;i<steps;i++){
-        float t=(float(i)+jitter)*spacing;
+        float t=segment.x+(float(i)+jitter)*spacing;
         vec3 p=eye+ray*t;
         float light=texture(shadowAtlas,shadowUV(p));
         vec3 sky=decodeGI(probe(p));

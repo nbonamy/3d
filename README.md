@@ -29,7 +29,7 @@ Start walking with WASD from any view. Drag to look around or click once while w
 
 [@Dimillian’s original tweet](https://x.com/Dimillian/status/2131676819099361417) about [Afterlight](https://afterlight-piscine-des-ormes.openai.chatgpt.site/) inspired the way Heliostat and Meridian combine precomputed lighting with real-time rendering.
 
-Both demos build their [geometry in JavaScript](demos/) and use Three.js for cameras, GPU buffers and WebGL 2. A [C++ path tracer](bake/trace.cpp) bakes up to three diffuse light bounces into lightmaps and a grid of light probes. In the browser, [custom GLSL shaders](engine/shaders/) handle material shading, soft shadows, volumetric light shafts and HDR tone mapping.
+Both demos build their [geometry in JavaScript](demos/) and use Three.js for cameras, GPU buffers and WebGL 2. A [C++ path tracer](bake/trace.cpp) bakes up to three diffuse light bounces into lightmaps and a grid of light probes. In the browser, [custom GLSL shaders](engine/shaders/) handle material shading, soft shadows, volumetric light shafts and HDR tone mapping. [Procedural skies](ENGINE.md#sky-and-weather) light the horizon and appear in the water and polished surfaces.
 
 <details>
 <summary>Read the original Afterlight tweet by @Dimillian</summary>
@@ -55,9 +55,9 @@ Use Node 22.12 or newer. Run `npm ci` and `npm run dev`. Open `/` for the galler
 - `npm run pack` rebuilds the static site in `dist/` and the standalone HTML.
 - `SITE=http://127.0.0.1:5183/ npm run gallery` checks the gallery and both scene routes. Set SITE to the URL of the running site, including the trailing slash.
 - `npm run posters` uses the packed viewer and cwebp to render the responsive gallery previews. Repack to include them in the site.
-- `npm test` checks the geometry, baked light, camera paths, navigation and ripples.
+- `npm test` checks the geometry, baked light, camera paths, navigation, ripples and cloud continuity.
 - `npx playwright install chromium --only-shell` installs the test browser. After packing, run `npm run smoke` for the offline browser checks.
 - `SCENE=meridian npm run capture` saves a 4K still in `renders/`. Use W, H and SAMPLES to adjust resolution and sampling.
 - `SCENE=meridian npm run tour` records a 1080p tour with the score at 24 fps. It requires FFmpeg with libx264 and AAC. Omit SCENE to capture Heliostat.
 
-See [the engine guide](ENGINE.md) to create a scene or rebake its lighting.
+The [engine guide](ENGINE.md) covers [adding a scene](ENGINE.md#add-a-scene), [changing the light at runtime](ENGINE.md#change-the-light-at-runtime) and [when to rebake](ENGINE.md#when-to-bake).

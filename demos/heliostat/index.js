@@ -28,6 +28,7 @@ export const heliostat = {
   environment: { center: core, exclude: 2.26 },
   dust: { count: 5300, min: [-7, 0, -5], size: [14, 8, 17] },
   sky,
+  atmosphere: { cover: 0.18, offset: 0.54 },
   navigation,
   views,
   water,

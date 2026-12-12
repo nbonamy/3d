@@ -19,9 +19,9 @@ float occlusion(vec3 p){
 void main(){
     vec3 p=positionAt(st);
     float dist=min(fogRange,length(p));
-    vec3 ray=normalize(mat3(toWorld)*p);
-    vec3 surface=texture(sceneImage,st).rgb*occlusion(p);
-    if(texture(zBuffer,st).r>=.999999)surface=atmosphere(ray);
+    float ao=occlusion(p);
+    vec3 surface=texture(sceneImage,st).rgb;
+    if(texture(zBuffer,st).r<.999999)surface*=ao;
     vec2 inv=1./vec2(textureSize(fogImage,0));
     vec3 fog=vec3(0.);float norm=0.;
     for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
@@ -31,5 +31,6 @@ void main(){
         norm+=w;fog+=tap.rgb*w;
     }
     fog=norm>.00001?fog/norm:texture(fogImage,st).rgb;
-    color=vec4(surface*exp(-dist*.018*shafts*fogDensity)+fog*shafts,1.);
+    float path=fogInterval(toWorld[3].xyz,normalize(mat3(toWorld)*p),dist).y;
+    color=vec4(surface*exp(-path*.018*shafts*fogDensity)+fog*shafts,1.);
 }

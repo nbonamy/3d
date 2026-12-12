@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { rng } from './geometry.js'
+import { createSky } from './sky.js'
 import motesVert from './shaders/motes.vert?raw'
 import motesFrag from './shaders/motes.frag?raw'
 import common from './shaders/common.glsl?raw'
@@ -31,7 +32,7 @@ function matrix(camera) {
   camera.updateMatrixWorld()
   return new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
 }
-export function prepareScene(renderer, world, stone, bronze, atlas, data) {
+export function prepareScene(renderer, world, stone, bronze, atlas, data, volumeNoise) {
   const { probes, atlasSize, lighting, environment, water, dust } = world
   const { sun, sunlight, core, lamps, shadowRadius, shadowCenter } = lighting
   const defines = { LAMP_COUNT: lamps.length }
@@ -86,6 +87,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data) {
     environmentExclusion: u(environment.exclude),
     fogDensity: u(lighting.fog),
     fogRange: u(lighting.fogRange ?? 33),
+    dustIntensity: u(dust.intensity ?? 1),
     dustRange: u(new T.Vector2(dust.min[1], dust.size[1])),
     sun: u(sun),
     sunlight: u(v3(...sunlight)),
@@ -129,11 +131,13 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data) {
     defines,
   })
   function cast() {
+    sky.mesh.visible = false
     scene.overrideMaterial = depthOnly
     renderer.setRenderTarget(shadow)
     renderer.render(scene, light)
     renderer.setRenderTarget(null)
     scene.overrideMaterial = null
+    sky.mesh.visible = true
   }
   renderer.setClearColor(new T.Color(...lighting.background))
   let bakedEnvironment
@@ -181,8 +185,18 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data) {
     quad.material = material
     renderer.render(quad, screen)
   }
+  const sky = createSky(
+    world,
+    uniforms,
+    volumeNoise,
+    shader,
+    post,
+    draw,
+    renderer.capabilities.maxTextureSize,
+  )
+  scene.add(sky.mesh)
   const air = post(common + depth + volume),
-    resolve = post(common + depth + world.sky + compose)
+    resolve = post(common + depth + compose)
   let history = hdr(),
     result = hdr(),
     samples = 0
@@ -226,6 +240,18 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data) {
   function reset() {
     samples = 0
   }
+  function relight(state) {
+    sky.set(state)
+    light.position
+      .copy(uniforms.sun.value)
+      .multiplyScalar(31)
+      .add(v3(...shadowCenter))
+    light.lookAt(...shadowCenter)
+    uniforms.lightMatrix.value.copy(matrix(light))
+    shadowTime = -1
+    bakedEnvironment = undefined
+    reset()
+  }
   function halton(i, b) {
     let fraction = 1,
       value = 0
@@ -238,6 +264,10 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data) {
   }
   let shadowTime = -1
   function render(time, still = false) {
+    if (sky.update()) {
+      bakedEnvironment = undefined
+      reset()
+    }
     if (waves) uniforms.rippleMap.value = waves.updatePool(time)
     const frame = samples % 32
     uniforms.frame.value = frame
@@ -302,6 +332,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data) {
   }
   function dispose() {
     waves?.dispose()
+    sky.dispose()
     for (const resource of [
       lightmap,
       grid,
@@ -330,5 +361,5 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data) {
     ])
       resource?.dispose()
   }
-  return { camera, uniforms, resize, render, renderer, reset, waves, dispose }
+  return { camera, uniforms, resize, render, renderer, reset, relight, waves, dispose }
 }

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { prepareScene } from './renderer.js'
+import { cloudVolume } from './sky.js'
 
 export { Walker } from './walk.js'
 export { Footsteps } from './ripples.js'
@@ -32,6 +33,7 @@ export function createEngine(canvas) {
   }
   const stone = texture('/stone.jpg')
   const bronze = texture('/bronze.jpg')
+  const volume = cloudVolume()
   let active,
     generation = 0
   async function load(world) {
@@ -43,7 +45,7 @@ export function createEngine(canvas) {
       readBuffer(world.assets.probes, false),
     ])
     if (serial !== generation) return null
-    const next = prepareScene(renderer, world, ...resources)
+    const next = prepareScene(renderer, world, ...resources, volume)
     active?.dispose()
     active = next
     return next
@@ -52,6 +54,7 @@ export function createEngine(canvas) {
     generation++
     active?.dispose()
     active = null
+    volume.dispose()
     for (const map of [stone, bronze])
       map.then(
         (texture) => texture.dispose(),

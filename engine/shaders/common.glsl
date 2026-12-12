@@ -42,3 +42,23 @@ float visible(vec3 p,vec3 n){
     }
     return s/9.;
 }
+
+uniform sampler2D skyMap;
+vec2 skyUV(vec3 dir){
+    float azimuth=dot(dir.xz,dir.xz)>.0000001?atan(dir.x,-dir.z):0.;
+    return vec2(.5+azimuth/(2.*PI),asin(clamp(dir.y,0.,1.))*(2./PI));
+}
+vec4 skyField(vec3 dir){
+    return textureLod(skyMap,skyUV(dir),0.);
+}
+
+// Sun shafts belong to the room. Beyond the probe bounds the atmosphere
+// already accounts for the air between the observer and the sky.
+vec2 fogInterval(vec3 origin,vec3 dir,float extent){
+    vec3 inv=1./mix(vec3(.000001),dir,greaterThan(abs(dir),vec3(.000001)));
+    vec3 a=(gridLo-origin)*inv, b=(gridHi-origin)*inv;
+    vec3 lo=min(a,b),hi=max(a,b);
+    float start=max(0.,max(lo.x,max(lo.y,lo.z)));
+    float end=min(extent,min(hi.x,min(hi.y,hi.z)));
+    return vec2(start,max(0.,end-start));
+}

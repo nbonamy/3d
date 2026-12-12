@@ -60,7 +60,7 @@ export const meridian = {
   focus: pivot,
   aperture: 0.35,
   environment: { center: pivot, exclude: 1.33 },
-  dust: { count: 2600, min: [-5, 0, -5], size: [10, 6, 10] },
+  dust: { count: 2600, intensity: 0.22, min: [-5, 0, -5], size: [10, 6, 10] },
   navigation: {
     radius: 5.76,
     obstacles: [
@@ -71,5 +71,6 @@ export const meridian = {
     floor: (x, z) => 0.13 * (1 - MathUtils.smoothstep(Math.hypot(x, z), 1.86, 2.29)),
   },
   sky,
+  atmosphere: { night: true, moonRadius: 0.068, stars: 1.35, cover: 0.055, offset: 0.21 },
   views,
 }

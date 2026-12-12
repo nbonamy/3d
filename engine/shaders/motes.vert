@@ -1,4 +1,4 @@
-uniform float sizeScale;
+uniform float sizeScale,dustIntensity;
 uniform vec2 dustRange;
 out vec3 tint;
 void main(){
@@ -9,7 +9,7 @@ void main(){
     float light=texture(shadowAtlas,shadowUV(p));
     float fade=smoothstep(.45,2.1,-eye.z)*(1.-smoothstep(10.,21.,-eye.z));
     float glow=1./(.29+dot(p-core,p-core));
-    tint=fade*(.16+.84*pow(.5+.5*sin(phase*3.+time*.8),2.))*(light*sunlight*.31+bulb*.71*glow);
+    tint=dustIntensity*fade*(.16+.84*pow(.5+.5*sin(phase*3.+time*.8),2.))*(light*sunlight*.31+bulb*.71*glow);
     gl_Position=projectionMatrix*eye;
     gl_PointSize=clamp(sizeScale*(1.4+19./max(.11,-eye.z)),1.,12.);
 }
