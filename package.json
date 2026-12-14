@@ -12,16 +12,30 @@
     "pack": "npm run build && node tools/single.mjs",
     "posters": "node tools/posters.mjs",
     "gallery": "node tests/gallery-browser.mjs",
-    "smoke": "node tests/smoke.mjs && node tests/water-browser.mjs && node tests/music-browser.mjs && node tests/scenes-browser.mjs && node tests/sky-browser.mjs",
+    "smoke": "node tests/options-browser.mjs && node tests/smoke.mjs && node tests/water-browser.mjs && node tests/music-browser.mjs && node tests/scenes-browser.mjs && node tests/sky-browser.mjs",
     "tour": "node tools/tour.mjs"
   },
   "dependencies": {
-    "@fontsource/cormorant-garamond": "^5.3.1",
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@fontsource/cormorant-garamond": "^5.3.1",
     "playwright": "^1.66.0",
     "pngjs": "^7.0.0",
     "vite": "^8.4.2"
+  },
+  "files": [
+    "engine",
+    "bake/geometry.mjs",
+    "bake/trace.cpp",
+    "bake/layers.mjs",
+    "bake/filter.mjs",
+    "ENGINE.md"
+  ],
+  "exports": {
+    ".": "./engine/index.js",
+    "./engine/*": "./engine/*",
+    "./bake/*": "./bake/*",
+    "./package.json": "./package.json"
   }
 }

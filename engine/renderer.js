@@ -1,22 +1,21 @@
 import * as T from 'three'
 import { rng } from './geometry.js'
 import { createSky } from './sky.js'
-import motesVert from './shaders/motes.vert?raw'
-import motesFrag from './shaders/motes.frag?raw'
-import common from './shaders/common.glsl?raw'
-import stoneVert from './shaders/stone.vert?raw'
-import stoneFrag from './shaders/stone.frag?raw'
+import { programs } from './render/programs.js'
+import { createMirrors } from './mirrors.js'
+import { createContactMap } from './contacts.js'
+import { environment as createEnvironment } from './render/environment.js'
 import { createWaves } from './water.js'
-import surface from './shaders/surface.glsl?raw'
-import waterVert from './shaders/water.vert?raw'
-import waterFrag from './shaders/water.frag?raw'
-import screenVert from './shaders/screen.vert?raw'
-import depth from './shaders/depth.glsl?raw'
-import compose from './shaders/compose.frag?raw'
-import volume from './shaders/volume.frag?raw'
-import bloom from './shaders/bloom.frag?raw'
-import temporal from './shaders/temporal.frag?raw'
-import finish from './shaders/finish.frag?raw'
+import surface from './shaders/surface.glsl.js'
+import waterVert from './shaders/water.vert.js'
+import waterFrag from './shaders/water.frag.js'
+import screenVert from './shaders/screen.vert.js'
+import depth from './shaders/depth.glsl.js'
+import compose from './shaders/compose.frag.js'
+import volume from './shaders/volume.frag.js'
+import bloom from './shaders/bloom.frag.js'
+import temporal from './shaders/temporal.frag.js'
+import finish from './shaders/finish.frag.js'
 
 const v3 = (...args) => new T.Vector3(...args)
 const u = (value) => ({ value })
@@ -32,11 +31,14 @@ function matrix(camera) {
   camera.updateMatrixWorld()
   return new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
 }
-export function prepareScene(renderer, world, stone, bronze, atlas, data, volumeNoise) {
-  const { probes, atlasSize, lighting, environment, water, dust } = world
-  const { sun, sunlight, core, lamps, shadowRadius, shadowCenter } = lighting
-  const defines = { LAMP_COUNT: lamps.length }
-  if (water) defines.HAS_WATER = 1
+export function prepareScene(renderer, world, stone, bronze, atlas, data, volumeNoise, layers) {
+  const { probes, atlasSize, lighting, environment, water, rendering: options = {} } = world
+  const { sun, sunlight, core = world.focus, lamps = [], shadowRadius, shadowCenter } = lighting
+  const { camera: view = {}, shadow: shadows = {}, weather } = options
+  const dust = weather?.particles ?? world.dust ?? { min: [0, 0, 0], size: [1, 1, 1], count: 0 }
+  const contacts = options.contacts && createContactMap(options.contacts)
+  const pipeline = programs(world, lamps, layers, contacts)
+  const { common, defines } = pipeline
   if (atlas.byteLength !== atlasSize * atlasSize * 4) throw Error('Missing lightmap')
   const lightmap = new T.DataTexture(new Uint8Array(atlas), atlasSize, atlasSize)
   lightmap.needsUpdate = true
@@ -47,15 +49,22 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   const grid = new T.Data3DTexture(new Uint8Array(data), ...probes.dims)
   grid.minFilter = grid.magFilter = T.LinearFilter
   grid.needsUpdate = true
-  const camera = new T.PerspectiveCamera(43, 1, 0.075, 85)
+  const camera = new T.PerspectiveCamera(view.fov ?? 43, 1, view.near ?? 0.075, view.far ?? 85)
   const mirrorCam = water ? camera.clone() : null
-  const light = new T.OrthographicCamera(-shadowRadius, shadowRadius, shadowRadius, -shadowRadius, 0.1, 66)
+  const light = new T.OrthographicCamera(
+    -shadowRadius,
+    shadowRadius,
+    shadowRadius,
+    -shadowRadius,
+    shadows.near ?? 0.1,
+    shadows.far ?? 66,
+  )
   light.position
     .copy(sun)
-    .multiplyScalar(31)
+    .multiplyScalar(shadows.distance ?? 31)
     .add(v3(...shadowCenter))
   light.lookAt(...shadowCenter)
-  const size = Math.min(renderer.capabilities.maxTextureSize, 3072)
+  const size = Math.min(renderer.capabilities.maxTextureSize, shadows.size ?? 3072)
   const shadow = new T.WebGLRenderTarget(size, size)
   const z = (shadow.depthTexture = new T.DepthTexture(size, size))
   z.compareFunction = T.LessEqualCompare
@@ -65,24 +74,26 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     main = hdr(true),
     fog = hdr(),
     combined = hdr()
-  const env = new T.WebGLCubeRenderTarget(256, {
+  const env = new T.WebGLCubeRenderTarget(environment.resolution ?? 256, {
     type: T.HalfFloatType,
     generateMipmaps: true,
     minFilter: T.LinearMipmapLinearFilter,
   })
-  const capture = new T.CubeCamera(0.08, 70, env)
+  const capture = new T.CubeCamera(environment.near ?? 0.08, environment.far ?? 70, env)
   capture.position.copy(environment.center)
   const uniforms = {
+    ...pipeline.uniforms,
+    clipRange: u(new T.Vector2(camera.near, camera.far)),
     rippleMap: u(null),
     poolBounds: u(water?.bounds),
     grid: u(grid),
     gridLo: u(v3(...probes.lo)),
     gridHi: u(v3(...probes.hi)),
     lamps: u(lamps),
-    lampColor: u(v3(...lighting.lampColor)),
+    lampColor: u(v3(...(lighting.lampColor ?? [0, 0, 0]))),
     lampRange: u(new T.Vector2(...(lighting.lampRange ?? [2, 8]))),
     skyTint: u(v3(...lighting.skyTint)),
-    bulb: u(v3(...lighting.bulb)),
+    bulb: u(v3(...(lighting.bulb ?? [0, 0, 0]))),
     environmentCenter: u(environment.center),
     environmentExclusion: u(environment.exclude),
     fogDensity: u(lighting.fog),
@@ -119,18 +130,21 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     sceneImage: u(main.texture),
     fogImage: u(fog.texture),
   }
-  const { geometry } = world.build()
+  const model = world.build()
+  const { geometry } = model
   const mesh = new T.Mesh(
     geometry,
-    shader(surface + stoneVert, common + stoneFrag, uniforms, { side: T.DoubleSide, defines }),
+    shader(pipeline.vertex, pipeline.fragment, uniforms, { side: T.DoubleSide, defines }),
   )
   scene.add(mesh)
-  const depthOnly = shader(surface + stoneVert, 'out vec4 frag; void main(){frag=vec4(1.);}', uniforms, {
+  const mirrors = options.mirrors && createMirrors(options.mirrors, renderer, camera, mesh, uniforms)
+  const depthOnly = shader(pipeline.vertex, 'out vec4 frag; void main(){frag=vec4(1.);}', uniforms, {
     side: T.DoubleSide,
     colorWrite: false,
     defines,
   })
   function cast() {
+    uniforms.shadowPass.value = true
     sky.mesh.visible = false
     scene.overrideMaterial = depthOnly
     renderer.setRenderTarget(shadow)
@@ -138,6 +152,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     renderer.setRenderTarget(null)
     scene.overrideMaterial = null
     sky.mesh.visible = true
+    uniforms.shadowPass.value = false
   }
   renderer.setClearColor(new T.Color(...lighting.background))
   let bakedEnvironment
@@ -160,20 +175,20 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     waves = createWaves(water, camera, mesh, renderer, post, draw)
   }
   const particles = new T.BufferGeometry(),
-    random = rng(17751)
+    random = rng(dust.seed ?? 17751)
   const dots = []
   for (let i = 0; i < dust.count; i++)
     for (let axis = 0; axis < 3; axis++) dots.push(random() * dust.size[axis] + dust.min[axis])
   particles.setAttribute('position', new T.Float32BufferAttribute(dots, 3))
   const motes = new T.Points(
     particles,
-    shader(common + motesVert, motesFrag, uniforms, {
+    shader(pipeline.dustVertex, pipeline.dustFragment, uniforms, {
       depthWrite: false,
       transparent: true,
       blending: T.AdditiveBlending,
     }),
   )
-  scene.add(motes)
+  if (dust.count) scene.add(motes)
   const screen = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
   const quad = new T.Mesh(new T.PlaneGeometry(2, 2))
   quad.frustumCulled = false
@@ -186,7 +201,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     renderer.render(quad, screen)
   }
   const sky = createSky(
-    world,
+    { ...world, sky: pipeline.atmosphere },
     uniforms,
     volumeNoise,
     shader,
@@ -241,16 +256,25 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     samples = 0
   }
   function relight(state) {
-    sky.set(state)
+    if (state) sky.set(state)
     light.position
       .copy(uniforms.sun.value)
-      .multiplyScalar(31)
+      .multiplyScalar(shadows.distance ?? 31)
       .add(v3(...shadowCenter))
     light.lookAt(...shadowCenter)
     uniforms.lightMatrix.value.copy(matrix(light))
     shadowTime = -1
     bakedEnvironment = undefined
     reset()
+  }
+  const environmentState = createEnvironment(options, camera, uniforms, relight)
+  function setLevel(level) {
+    uniforms.floorIndex.value = level
+    reset()
+  }
+  function moved() {
+    contacts?.update()
+    relight()
   }
   function halton(i, b) {
     let fraction = 1,
@@ -284,6 +308,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
       shadowTime = time
     }
     if (bakedEnvironment !== uniforms.bounce.value) updateEnvironment()
+    mirrors?.render()
     if (pool) {
       mirrorCam.copy(camera)
       mirrorCam.position.y *= -1
@@ -331,6 +356,8 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     samples++
   }
   function dispose() {
+    contacts?.dispose()
+    mirrors?.dispose()
     waves?.dispose()
     sky.dispose()
     for (const resource of [
@@ -361,5 +388,19 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     ])
       resource?.dispose()
   }
-  return { camera, uniforms, resize, render, renderer, reset, relight, waves, dispose }
+  return {
+    model,
+    camera,
+    uniforms,
+    resize,
+    render,
+    renderer,
+    reset,
+    relight,
+    waves,
+    dispose,
+    setLevel,
+    moved,
+    environment: environmentState,
+  }
 }

@@ -1,10 +1,10 @@
 import * as T from 'three'
 import { createCloudNoise } from './clouds.js'
-import common from './shaders/common.glsl?raw'
-import sky from './shaders/sky.glsl?raw'
-import air from './shaders/air.frag?raw'
-import clouds from './shaders/clouds.frag?raw'
-import stars from './shaders/stars.glsl?raw'
+import common from './shaders/common.glsl.js'
+import sky from './shaders/sky.glsl.js'
+import air from './shaders/air.frag.js'
+import clouds from './shaders/clouds.frag.js'
+import stars from './shaders/stars.glsl.js'
 
 export function cloudVolume() {
   const size = 64

@@ -2,17 +2,127 @@
 
 [Heliostat](demos/heliostat/index.js) and [Meridian](demos/meridian/index.js) share a Three.js renderer, a procedural sky and a C++ diffuse light baker. Each scene supplies its own geometry, camera views, lighting and horizon. The [viewer](src/main.js) owns input, navigation between scenes and music.
 
-## Run a scene
+## Use the engine in another project
+
+Install the [Git dependency](https://github.com/nbonamy/3d) alongside Three.js. The package includes the engine and C++ baker. Each application owns its models, textures, lighting files and controls. Keep the resolved commit in your lockfile.
+
+```sh
+npm install "@nbonamy/3d@git+https://github.com/nbonamy/3d.git" three@0.187.0
+```
+
+This module renders a studio study into a `<canvas>`. It uses regular ES modules, including for the GLSL sources. You can start with procedural geometry, neutral materials and a uniform ambient term before adding textures or a light bake.
+
+```js
+import { createEngine, createBuilder } from '@nbonamy/3d'
+
+const engine = createEngine(document.querySelector('canvas'))
+const scene = await engine.load({
+  build() {
+    const b = createBuilder(64, 123)
+    b.box(0, 0, 0, 1, 1, 1, [0.83, 0.26, 0.07, 8], 0)
+    b.box(0, -0.55, 0, 3, 0.1, 3, [0.26, 0.52, 0.53, 1], 0)
+    return b.finish()
+  },
+  lighting: { ambient: 0.4 },
+  rendering: { camera: { fov: 51 }, shadow: { size: 1024 } },
+})
+scene.resize(960, 600)
+scene.camera.position.set(1.8, 1.3, 2.6)
+scene.camera.lookAt(0, 0, 0)
+for (let frame = 0; frame < 16; frame++) scene.render(0, true)
+```
+
+For a nested page use `createEngine(canvas, { assetBase: './', textures: { stone: 'stone.jpg', bronze: 'bronze.jpg' } })`. A world can override either texture or the base. Paths with a leading slash are relative to this base, too. Absolute URLs, blobs and data URLs pass through. For an offline viewer, `embedded` maps original paths to data URLs. Textures are shared while referenced and released on replacement or disposal.
+
+## Configure a world
+
+`build()` returns a fresh model with a merged `geometry` using the [builder attributes](engine/geometry.js). Use Y up and metres. The optional `focus` is a point of interest. `lighting` describes the sun, local lamps, ambient visibility, shadow bounds, exposure and fog. `environment` positions the reflection probe. Supply `assets.irradiance`, `assets.probes`, `atlasSize` and `probes` together to replace uniform ambient visibility with baked data.
+
+Put optional passes and surface choices in `world.rendering`. The engine composes them for each loaded world. Uniform values can change each frame. Use `engine.load` again for structural changes such as a new material palette or a different number of lamps.
+
+| Option | Use |
+| --- | --- |
+| `camera` | Set `fov` in degrees and `near` and `far` in metres. Both water and reflective surfaces use the same depth range. |
+| `shadow`, `occlusion` | Choose shadow `size`, light `distance` and clip planes. Set `occlusion.temporal` to rotate samples across frames, or set `strength` to zero to disable darkening. |
+| [`materials`](engine/render/surfaces.js) | Bind named finishes to local IDs with `types`, for example `{ paint: 8, hardwood: 10, steel: 12 }`. Specify tile patterns, decking pitch, glass, visible windows, recesses, emitter colors and contact occluders in world units. |
+| [`sections`](engine/render/sections.js) | Pack groups with a `stride`. Set `hidden`, `overviewOnly`, `scenery`, material IDs in `nonCasters` and camera-dependent wall visibility. Each `overview.levels` entry can hide sections, clip geometry, define a floor opening or place a backdrop. Call `scene.setLevel(1)` for the first level. |
+| [`lighting`](engine/render/lights.js) | Define circuits, ordered regions, fixtures, vertical boundaries, transition volumes, portals, light spill and shield planes. `fixtures.lights` follows the order of `world.lighting.lamps`. |
+| [`responses`](engine/layers.js) | Blend seasonal bakes and independent circuit contributions. `tintBounce` also applies the sky tint to the indirect sky response. |
+| [`contacts`](engine/contacts.js) | Supply XZ `bounds`, `density` in texels per metre, receiver `planes`, `fixed` footprints and a `moving()` callback. Each footprint has `x, z, w, d, height, opacity`. Call `scene.moved()` after editing geometry. |
+| [`mirrors`](engine/mirrors.js) | Describe vertical `panes` with a center, unit normal and width/height pair in `size`. The nearest visible pane receives a perspective-correct reflection. Limit its viewing region with `visibleFrom` or change `resolution` and `far`. |
+| [`weather`](engine/render/weather.js) | Define exposed regions, wet surfaces, `particles` bounds and count, optional overview limits, and visibility boxes for idle rendering. |
+| [`exposure`](engine/render/environment.js) | Configure overview brightness, shaft sample counts and indoor/outdoor adaptation. |
+
+Bounds use axis ranges such as `{ x: [-2, 2], z: [0, null] }`. The lower endpoint is inclusive, the upper endpoint exclusive. Null endpoints and missing axes are unbounded. Regions use the first matching entry. Circuit and room IDs start at zero.
+
+### Build movable objects
+
+`createModelBuilder` provides grouped transforms, sections, rounded solids, extrusions, curves, patches and movable geometry. Use the same stride in the builder and the renderer. Reserve positions in the static lightmap for fixed geometry. Deferred details and movable objects sample the light probes.
+
+```js
+import { createModelBuilder } from '@nbonamy/3d'
+
+const marker = { x: 1, z: 0 }
+const world = {
+  rendering: { sections: { stride: 32 } },
+  build() {
+    const model = createModelBuilder(128, { sectionStride: 32 })
+    model.box(0, -0.05, 0, 4, 0.1, 4, [0.4, 0.4, 0.4, 0], 4)
+    model.movable(marker, () => {
+      model.round(marker.x, 0.3, marker.z, 0.5, 0.6, 0.5, 0.04, [0.8, 0.1, 0.1, 9])
+    })
+    return model.finish()
+  },
+}
+const scene = await engine.load(world)
+marker.x += 0.5
+scene.model.updatePosition(marker)
+scene.moved()
+```
+
+### Daylight, weather and circuits
+
+`createSunPath` accepts latitude, east longitude, an IANA time zone and the bearing of world −Z in degrees clockwise from north. It supplies the civil date, sunrise, solar noon, sunset and sun direction. `daylight` accepts local minutes since midnight and a weather profile. Options include `clear`, `cloudy`, `rain`, `snow` and `fog`. Set `rendering.weather.particles` on the world to see precipitation.
+
+```js
+import { createSunPath, daylight } from '@nbonamy/3d'
+
+const path = createSunPath({ latitude: 48.86, longitude: 2.35, timeZone: 'Europe/Paris' })
+const minutes = 810
+const solar = path.sunlightAt('2026-05-01', minutes)
+scene.environment.change(daylight({ solar, minutes, weather: 'cloudy' }))
+scene.environment.update({ seconds: performance.now() / 1000, overview: false })
+scene.render(0)
+```
+
+Call `environment.update` each frame while the weather is animated. It returns whether another frame of precipitation is visible and accepts `reducedMotion`. To switch fixtures, supply `rendering.lighting.circuits` and pass one weight per circuit in `daylight({ ..., switches })`. For baked circuits the number of colors also sets the count.
+
+### Bake multiple light sources
+
+Import `bakeLayers` and `bakeInputs` from `@nbonamy/3d/bake/layers.mjs` in a Node.js script. Pass the world and an ordered array of lighting descriptions. Start with the sky, add four sun directions per seasonal key, then one white light per circuit. The renderer interpolates the decoded lighting in linear space.
+
+```js
+const { buffers, geometry, sources } = bakeLayers(world, lights, {
+  samples: 768,
+  sourceSamples: 192,
+  root: '.cache/lighting',
+})
+```
+
+Save `buffers.irradiance` and `buffers.relight` as gzip bytes and `buffers.probes` as raw bytes at the corresponding `world.assets` URLs. The files are ready to write as returned. Keep the geometry and source digests to detect stale bakes. `rendering.responses.seasons` holds the sorted seasonal keys and `colors` contains RGB factors per circuit. Pass the four sample phases used for the bake to `daylight`. The engine packs volume layers to fit the GPU. Supply `seams` to blend charts with different texel densities along a shared vertical wall.
+
+## Run a gallery scene
 
 Use Node.js 22.12 or later. Run `npm ci` and `npm run dev`, then open `/heliostat/` or `/meridian/` on the local server. The repository includes both sets of baked lighting. The browser needs WebGL 2 and `EXT_color_buffer_float`.
 
-This example renders a still in a Vite page with a canvas. The imports are relative to the project root. The renderer resolves public assets one level above the viewer page so it can run under a subdirectory.
+This example renders a still in a Vite page with a canvas. The imports are relative to the project root. The gallery chooses a shared asset folder one level above its viewer pages.
 
 ```js
 import { createEngine } from './engine/index.js'
 import { findScene } from './demos/index.js'
+import { textures } from './src/textures.js'
 
-const engine = createEngine(document.querySelector('canvas'))
+const engine = createEngine(document.querySelector('canvas'), { assetBase: '../', textures })
 const world = findScene('heliostat')
 const scene = await engine.load(world)
 scene.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 2))
@@ -34,7 +144,7 @@ for (let i = 0; i < 16; i++) scene.render(5, true)
 6. For a horizontal pool at Y=0, supply a [water mask](demos/heliostat/layout.js) for wet cells, pointer hits and footsteps. Omit `water` to skip the ripple simulation and planar reflection pass.
 7. Bake the scene and verify it using the commands below. The gallery links and posters are authored separately.
 
-Pass materials to the builder as `[red, green, blue, type]`. The [surface shader](engine/shaders/stone.frag) interprets the last component.
+Pass materials to the builder as `[red, green, blue, type]`. The [surface shader](engine/shaders/stone.frag.js) interprets the last component.
 
 | Surface | Type |
 | --- | --- |
@@ -53,7 +163,7 @@ vec3 atmosphere(vec3 dir) {
 }
 ```
 
-Layer scenery over `skyRadiance(dir)` for a custom horizon. [Heliostat](demos/heliostat/sky.js) adds distant hills. [Meridian](demos/meridian/sky.js) adds mountains and valley lights. The main view, water reflection and environment cubemap all render this same sky. Keep scene-specific helper names distinct from [the shared sky functions](engine/shaders/stars.glsl).
+Layer scenery over `skyRadiance(dir)` for a custom horizon. [Heliostat](demos/heliostat/sky.js) adds distant hills. [Meridian](demos/meridian/sky.js) adds mountains and valley lights. The main view, water reflection and environment cubemap all render this same sky. Keep scene-specific helper names distinct from [the shared sky functions](engine/shaders/stars.glsl.js).
 
 Configure the initial appearance with the optional `world.atmosphere` object.
 
@@ -82,9 +192,9 @@ scene.relight({ sun, moon, weather: [0.35, 0, 0, 0], rotation: 0 })
 for (let i = 0; i < 8; i++) scene.render(5, true)
 ```
 
-Use unit vectors pointing toward the celestial bodies. Preserve negative Y values below the horizon for twilight. For moonlight, set `u.sun.value` to a clone of the moon direction and adjust `u.sunlight.value` accordingly. `weather` contains cloud cover, rain, snow and fog in that order, each from 0 to 1. These values affect the sky. A scene supplies its own precipitation and wet surfaces. The optional star rotation is in radians.
+Use unit vectors pointing toward the celestial bodies. Preserve negative Y values below the horizon for twilight. For moonlight, set `u.sun.value` to a clone of the moon direction and adjust `u.sunlight.value` accordingly. `weather` contains cloud cover, rain, snow and fog in that order, each from 0 to 1. These values affect the sky. Use the optional weather pass for precipitation and wet surfaces. The optional star rotation is in radians.
 
-[The sky renderer](engine/sky.js) caches [atmospheric scattering](engine/shaders/air.frag) and [volumetric clouds](engine/shaders/clouds.frag) in HDR. The first render builds the full sky. Changes to celestial directions or weather use a 512 × 128 preview. Render three more frames with stable inputs to refine it. The sun, moon, stars and thin cirrus render at the target resolution. Camera movement reuses the cached sky.
+[The sky renderer](engine/sky.js) caches [atmospheric scattering](engine/shaders/air.frag.js) and [volumetric clouds](engine/shaders/clouds.frag.js) in HDR. The first render builds the full sky. Changes to celestial directions or weather use a 512 × 128 preview. Render three more frames with stable inputs to refine it. The sun, moon, stars and thin cirrus render at the target resolution. Camera movement reuses the cached sky.
 
 ## When to bake
 
@@ -94,7 +204,7 @@ The [C++ tracer](bake/trace.cpp) computes up to three diffuse bounces. Static su
 | --- | --- |
 | Camera, exposure, clouds, stars or horizon | Render again. Use `relight` for changes to the sky state. |
 | Movable object | Update the mesh and any collision bounds. Refresh shadows and reflections with `relight` if scene time is paused. |
-| Runtime sun direction, sky tint or lamp intensity | Update uniforms and call `relight`. Direct shading, shadows and reflections respond immediately. Previously traced bounce light stays fixed. |
+| Runtime sun direction, sky tint or lamp intensity | Update uniforms and call `relight`. Direct shading, shadows and reflections respond immediately. Static bakes stay fixed. Response layers can reweight previously traced contributions. |
 | Static geometry, traced materials, probe bounds or permanent changes to traced lights | Rebake for consistent indirect lighting. |
 
 Use a C++17 compiler. A draft with fewer paths is faster and can show blotches on broad, flat surfaces. Each run replaces the selected scene’s lightmap, probe grid and entry in [the manifest](bake/manifest.json).
@@ -115,4 +225,4 @@ npx playwright install chromium --only-shell
 npm run smoke
 ```
 
-The tests check geometry, light fingerprints, navigation, ripples and cloud continuity. Packing builds `dist/` and the offline `Heliostat.html`. The browser checks exercise scene changes, water, sound and [sky reflections](tests/sky-browser.mjs) in the packed viewer. For a focused check after packing, run `node tests/sky-browser.mjs`.
+The tests cover independent scene configuration, geometry, light fingerprints, navigation, ripples and cloud continuity. Packing builds `dist/` and the offline `Heliostat.html`. The browser checks exercise scene changes, water, sound and [sky reflections](tests/sky-browser.mjs) in the packed viewer. For a focused check after packing, run `node tests/sky-browser.mjs`.

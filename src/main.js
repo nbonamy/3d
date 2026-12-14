@@ -1,4 +1,5 @@
 import { setupMusic } from './music.js'
+import { textures } from './textures.js'
 import { createEngine, Footsteps, Walker } from '../engine/index.js'
 import { findScene, scenes } from '../demos/index.js'
 
@@ -20,7 +21,11 @@ function sceneAtLocation() {
 async function start() {
   const picker = $('#scene')
   for (const scene of scenes) picker.add(new Option(scene.title, scene.id))
-  const engine = createEngine(canvas)
+  const engine = createEngine(canvas, {
+    assetBase: '../',
+    textures,
+    embedded: JSON.parse($('#scene-assets')?.textContent ?? '{}'),
+  })
   let world = sceneAtLocation()
   $('#gallery').hidden = offline
   load.textContent = world.title.toUpperCase()

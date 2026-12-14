@@ -73,4 +73,6 @@ Use Node 22.12 or newer. Run `npm ci` and `npm run dev`. Open `/` for the galler
 - `SCENE=meridian npm run capture` saves a 4K still in `renders/`. Use W, H and SAMPLES to adjust resolution and sampling.
 - `SCENE=meridian npm run tour` records a 1080p tour with the score at 24 fps. It requires FFmpeg with libx264 and AAC. Omit SCENE to capture Heliostat.
 
+Use the [shared engine in your own project](ENGINE.md#use-the-engine-in-another-project). Start with a procedural model and add [lighting, weather, materials, mirrors and cutaways](ENGINE.md#configure-a-world) as needed. Each project supplies its own assets.
+
 The [engine guide](ENGINE.md) covers [adding a scene](ENGINE.md#add-a-scene), [changing the light at runtime](ENGINE.md#change-the-light-at-runtime) and [when to rebake](ENGINE.md#when-to-bake).

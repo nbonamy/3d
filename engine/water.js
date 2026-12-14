@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { Impacts, pickWater, poolMask } from './ripples.js'
-import rippleFrag from './shaders/ripples.frag?raw'
+import rippleFrag from './shaders/ripples.frag.js'
 
 // The ping-pong buffers advance at 90 Hz, independent of browser refresh or camera samples.
 export function createWaves(water, camera, mesh, renderer, post, draw) {
