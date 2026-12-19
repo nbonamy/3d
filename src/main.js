@@ -146,7 +146,7 @@ async function start() {
     const moving = walker?.update(dt)
     if (walker && feet)
       feet.travel(app.camera.position, (x, z) => {
-        if (!paused) app.waves.impacts.add(x, z, 0.82)
+        if (!paused) app.waves?.impacts.add(x, z, 0.82)
       })
     if (moving) settled = 0
     if (paused && current === goal && !moving) {

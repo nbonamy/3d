@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { prepareScene } from './renderer.js'
+import { basicScene } from './render/basic.js'
 import { cloudVolume } from './sky.js'
 import { assetURL, readBuffer } from './assets.js'
 import { lightLayers } from './layers.js'
@@ -56,36 +57,61 @@ function textureLibrary() {
 const stoneNeutral = [195, 195, 195, 255],
   metalNeutral = [124, 87, 60, 255]
 
+class ShaderError extends Error {}
+
 export function createEngine(
   canvas,
-  { assetBase = './', textures = {}, embedded = {}, rendererOptions = {} } = {},
+  { assetBase = './', textures = {}, embedded = {}, rendererOptions = {}, mode = 'auto' } = {},
 ) {
-  const renderer = new T.WebGLRenderer({
-    canvas,
-    powerPreference: 'high-performance',
-    antialias: false,
-    ...rendererOptions,
-  })
-  if (!renderer.extensions.has('EXT_color_buffer_float')) {
-    renderer.dispose()
-    throw Error('HDR requires floating-point WebGL 2 render targets.')
+  if (mode !== 'auto' && mode !== 'basic') throw RangeError('Expected auto or basic rendering')
+  function createRenderer() {
+    const renderer = new T.WebGLRenderer({
+      canvas,
+      powerPreference: 'high-performance',
+      antialias: false,
+      ...rendererOptions,
+    })
+    // Three checks link status on first use, often well after load() resolves.
+    // Stop before it tries to draw with an invalid program.
+    renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
+      const log = [gl.getProgramInfoLog(program), gl.getShaderInfoLog(vertex), gl.getShaderInfoLog(fragment)]
+      throw new ShaderError(log.filter(Boolean).join('\n') || 'Shader link failed')
+    }
+    canvas.addEventListener('webglcontextlost', lost)
+    canvas.addEventListener('webglcontextrestored', restored)
+    return renderer
   }
+  function disposeRenderer() {
+    canvas.removeEventListener('webglcontextlost', lost)
+    canvas.removeEventListener('webglcontextrestored', restored)
+    renderer.dispose()
+  }
+  let renderer = createRenderer()
+  let basic = mode === 'basic' || !renderer.extensions.has('EXT_color_buffer_float')
   const acquire = textureLibrary()
-  const volume = cloudVolume()
-  let active,
+  let volume,
+    active,
     generation = 0,
     disposed = false
-  async function load(description) {
-    if (disposed) throw Error('Engine disposed')
-    const world = sceneOptions(description)
-    const serial = ++generation
+  function lost() {
+    // Drop old GPU handles before Three installs the restored context.
+    basic = true
+    active?.simplify()
+  }
+  function restored() {
+    // An idle viewer may never request another frame.
+    active?.redraw()
+  }
+  async function loadHDR(world, serial) {
     const url = (path) =>
       Object.hasOwn(embedded, path) ? embedded[path] : assetURL(path, world.assetBase ?? assetBase)
     const maps = { ...textures, ...world.textures }
     const stone = acquire(maps.stone && url(maps.stone), stoneNeutral)
     const bronze = acquire(maps.bronze && url(maps.bronze), metalNeutral)
-    let layers, scene
+    let layers, scene, released = false
     function release() {
+      if (released) return
+      released = true
       scene?.dispose()
       layers?.dispose()
       stone.release()
@@ -100,7 +126,8 @@ export function createEngine(
         probes ? readBuffer(url(probes)) : ambientSample(world.lighting.ambient),
         world.rendering?.responses ? readBuffer(url(relight), true) : null,
       ])
-      if (serial !== generation) {
+      if (renderer.getContext().isContextLost()) basic = true
+      if (serial !== generation || basic) {
         release()
         return null
       }
@@ -110,23 +137,74 @@ export function createEngine(
         if (layers.atlas.image.depth > gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS))
           throw Error('Lighting layers exceed this GPU’s texture limits')
       }
+      volume ??= cloudVolume()
       scene = prepareScene(renderer, world, rock, metal, atlas, grid, volume, layers)
     } catch (error) {
       release()
       throw error
     }
-    active?.()
-    active = release
-    return scene
+    return { ...scene, mode: 'hdr', dispose: release }
+  }
+  async function load(description) {
+    if (disposed) throw Error('Engine disposed')
+    const world = sceneOptions(description)
+    const serial = ++generation
+    let scene = await (basic ? null : loadHDR(world, serial))
+    if (serial !== generation) {
+      scene?.dispose()
+      return null
+    }
+    if (basic) {
+      scene?.dispose()
+      scene = basicScene(renderer, world)
+    }
+    let lastTime = 0
+    const view = { ...scene, render }
+    function simplify(error) {
+      basic = true
+      scene.dispose()
+      volume?.dispose()
+      volume = null
+      if (error) {
+        console.warn('Using basic rendering after a shader failure:', error.message)
+        // A throw from inside a render pass interrupts Three's render stack.
+        // Rebuild its state on the same canvas and WebGL context.
+        renderer.resetState()
+        disposeRenderer()
+        renderer = createRenderer()
+      }
+      scene = basicScene(renderer, world, scene)
+      Object.assign(view, scene, { render })
+    }
+    function render(time, still) {
+      lastTime = time
+      const gl = renderer.getContext()
+      if (gl.isContextLost()) return
+      try {
+        scene.render(time, still)
+      } catch (error) {
+        if (gl.isContextLost()) return
+        if (!(error instanceof ShaderError) || scene.mode === 'basic') throw error
+        simplify(error)
+        scene.render(time)
+      }
+    }
+    active?.dispose()
+    active = {
+      simplify,
+      dispose: () => scene.dispose(),
+      redraw: () => render(lastTime),
+    }
+    return view
   }
   function dispose() {
     if (disposed) return
     disposed = true
     generation++
-    active?.()
+    active?.dispose()
     active = null
-    volume.dispose()
-    renderer.dispose()
+    volume?.dispose()
+    disposeRenderer()
   }
   return { load, dispose }
 }

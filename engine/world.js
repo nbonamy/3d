@@ -1,4 +1,8 @@
-import { Vector3 } from 'three'
+import { PerspectiveCamera, Vector3 } from 'three'
+
+export function sceneCamera({ fov = 43, near = 0.075, far = 85 } = {}) {
+  return new PerspectiveCamera(fov, 1, near, far)
+}
 
 function vec(value) {
   return value?.isVector3 ? value.clone() : new Vector3(...value)

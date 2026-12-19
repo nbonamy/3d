@@ -13,7 +13,7 @@
   I built the engine and both scenes with Codex in <a href="https://meetkorus.dev/"><strong>Korus</strong></a>, right down to the ripples under your feet.
 </p>
 
-Open [the gallery](https://bonamy.fr/3d/) in a WebGL 2 browser with floating-point render targets. Select either image to enter the scene. Use the back arrow to return to the gallery. The standalone **Heliostat.html** includes both scenes and the music offline. Use the scene picker or **N** to switch without interrupting the score.
+Open [the gallery](https://bonamy.fr/3d/) in a WebGL 2 browser. The engine can switch to [basic rendering](ENGINE.md#rendering-modes) when HDR is unavailable. Select either image to enter the scene. Use the back arrow to return to the gallery. The standalone **Heliostat.html** includes both scenes and the music offline. Use the scene picker or **N** to switch without interrupting the score.
 
 - **Heliostat** is a sunlit hall with a working armillary sphere. Tap the water or walk through the pool to create ripples.
 - **Meridian** is a moonlit observatory. Circle the telescope to see the library, star charts and brass globe.

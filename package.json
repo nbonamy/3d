@@ -12,7 +12,7 @@
     "pack": "npm run build && node tools/single.mjs",
     "posters": "node tools/posters.mjs",
     "gallery": "node tests/gallery-browser.mjs",
-    "smoke": "node tests/options-browser.mjs && node tests/smoke.mjs && node tests/water-browser.mjs && node tests/music-browser.mjs && node tests/scenes-browser.mjs && node tests/sky-browser.mjs",
+    "smoke": "node tests/options-browser.mjs && node tests/compatibility-browser.mjs && node tests/smoke.mjs && node tests/water-browser.mjs && node tests/music-browser.mjs && node tests/scenes-browser.mjs && node tests/sky-browser.mjs",
     "tour": "node tools/tour.mjs"
   },
   "dependencies": {

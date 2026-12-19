@@ -54,19 +54,16 @@ function substrate(types = {}) {
     .join('\n')
 }
 
-export function surfaceCode({ materials = {}, contacts, mirrors, lighting } = {}, circuitCount) {
-  const { tiles = {}, deckPitch = 0.15, recesses, glazing, windows, occluders, emission, accents } = materials
-  const power = (i) => (i == null ? '1.' : `circuitPower[${indexOf(i, circuitCount)}]`)
+// Both renderers use the same material patterns and contact shadows.
+export function finishRules({ materials = {}, contacts } = {}) {
+  const { tiles = {}, deckPitch = 0.15, recesses, occluders, emission } = materials
   const waterline = lines(
     tiles.patterns,
     ({ bounds, pattern }) =>
       `if(${inside('P', bounds)})return ${indexOf(['tile', 'plank', 'mosaic'].indexOf(pattern), 3)};`,
   )
-  return `
- float baseMaterial(float id){
-    ${substrate(materials.types)}
-    return id;
- }
+  return {
+    palette: `
  const float boardPitch=${f(deckPitch)};
  const float staggerAbove=${f(tiles.staggerAbove ?? 1e7)};
  int tilePattern(){
@@ -76,14 +73,8 @@ export function surfaceCode({ materials = {}, contacts, mirrors, lighting } = {}
  vec3 litEmission(vec3 p){
     ${lines(emission, ({ bounds, color }) => `if(${inside('p', bounds)})return ${v(color)};`)}
     return mat.rgb;
- }
- vec3 localAccent(float id,vec3 p){
-    ${lines(accents, ({ material, color, circuit }) => `if(id==${f(material)})return ${v(color)}*${power(circuit)};`)}
-    return vec3(0.);
- }
- float fillVisibility(vec3 p){
-   ${lighting?.fade ? `return mix(1.,smoothstep(${f(lighting.fade.range[0])},${f(lighting.fade.range[1])},dot(${v(lighting.fade.plane, 4)},vec4(p,1.))),${lighting.fade.band == null ? '1.' : 'stratum(' + indexOf(lighting.fade.band, 65536) + ',p)'});` : 'return 1.;'}
- }
+ }`,
+    visibility: `
  float contactVisibility(vec3 p,vec3 n){
    if(n.y<.65)return 1.;
    float visibility=1.;
@@ -120,7 +111,27 @@ export function surfaceCode({ materials = {}, contacts, mirrors, lighting } = {}
  float recessDepth(vec3 p){
    ${lines(recesses, ({ bounds, center, depth }) => `if(${inside('p', bounds)})return clamp((${f(center[1])}-p.y)/${f(depth)},0.,1.);`)}
    return 0.;
+ }`,
+  }
+}
+
+export function surfaceCode(options = {}, circuitCount) {
+  const { materials = {}, mirrors, lighting } = options
+  const { recesses, glazing, windows, accents } = materials
+  const power = (i) => (i == null ? '1.' : `circuitPower[${indexOf(i, circuitCount)}]`)
+  const { palette, visibility } = finishRules(options)
+  return `
+ float baseMaterial(float id){
+    ${substrate(materials.types)}
+    return id;
+ }${palette}
+ vec3 localAccent(float id,vec3 p){
+    ${lines(accents, ({ material, color, circuit }) => `if(id==${f(material)})return ${v(color)}*${power(circuit)};`)}
+    return vec3(0.);
  }
+ float fillVisibility(vec3 p){
+   ${lighting?.fade ? `return mix(1.,smoothstep(${f(lighting.fade.range[0])},${f(lighting.fade.range[1])},dot(${v(lighting.fade.plane, 4)},vec4(p,1.))),${lighting.fade.band == null ? '1.' : 'stratum(' + indexOf(lighting.fade.band, 65536) + ',p)'});` : 'return 1.;'}
+ }${visibility}
  vec3 brushedReflection(vec3 ray,float rough,vec3 gi){
    vec3 env=textureLod(radiance,ray,log2(152.*rough*rough)).rgb;
    ${lines(

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { rng } from './geometry.js'
+import { sceneCamera } from './world.js'
 import { createSky } from './sky.js'
 import { programs } from './render/programs.js'
 import { createMirrors } from './mirrors.js'
@@ -34,7 +35,7 @@ function matrix(camera) {
 export function prepareScene(renderer, world, stone, bronze, atlas, data, volumeNoise, layers) {
   const { probes, atlasSize, lighting, environment, water, rendering: options = {} } = world
   const { sun, sunlight, core = world.focus, lamps = [], shadowRadius, shadowCenter } = lighting
-  const { camera: view = {}, shadow: shadows = {}, weather } = options
+  const { shadow: shadows = {}, weather } = options
   const dust = weather?.particles ?? world.dust ?? { min: [0, 0, 0], size: [1, 1, 1], count: 0 }
   const contacts = options.contacts && createContactMap(options.contacts)
   const pipeline = programs(world, lamps, layers, contacts)
@@ -49,7 +50,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   const grid = new T.Data3DTexture(new Uint8Array(data), ...probes.dims)
   grid.minFilter = grid.magFilter = T.LinearFilter
   grid.needsUpdate = true
-  const camera = new T.PerspectiveCamera(view.fov ?? 43, 1, view.near ?? 0.075, view.far ?? 85)
+  const camera = sceneCamera(options.camera)
   const mirrorCam = water ? camera.clone() : null
   const light = new T.OrthographicCamera(
     -shadowRadius,

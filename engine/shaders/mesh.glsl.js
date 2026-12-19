@@ -1,3 +1,10 @@
+export const bump = /* glsl */ `vec3 bump(vec3 n,float height){
+    vec3 a=dFdx(P),b=dFdy(P),x=cross(b,n),y=cross(n,a);
+    float det=dot(a,x);
+    vec3 grad=(x*dFdx(height)+y*dFdy(height))*sign(det);
+    return normalize(n-grad/max(abs(det),1.e-9));
+}`
+
 export default /* glsl */ `
 in vec3 P,N,localP,localN;
 in vec4 mat;
@@ -29,12 +36,7 @@ vec3 brdf(vec3 n,vec3 v,vec3 l,vec3 diffuse,vec3 f0,float rough){
     vec3 f=fresnel(f0,max(0.,dot(v,h)));
     return (diffuse*(1.-f)+D*vis*f)*nl;
 }
-vec3 bump(vec3 n,float height){
-    vec3 a=dFdx(P),b=dFdy(P),x=cross(b,n),y=cross(n,a);
-    float det=dot(a,x);
-    vec3 grad=(x*dFdx(height)+y*dFdy(height))*sign(det);
-    return normalize(n-grad/max(abs(det),1.e-9));
-}
+${bump}
 float plasma(vec3 p){
     vec3 w=normalize(abs(p)+.001);
     w*=w;

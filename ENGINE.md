@@ -34,6 +34,12 @@ for (let frame = 0; frame < 16; frame++) scene.render(0, true)
 
 For a nested page use `createEngine(canvas, { assetBase: './', textures: { stone: 'stone.jpg', bronze: 'bronze.jpg' } })`. A world can override either texture or the base. Paths with a leading slash are relative to this base, too. Absolute URLs, blobs and data URLs pass through. For an offline viewer, `embedded` maps original paths to data URLs. Textures are shared while referenced and released on replacement or disposal.
 
+## Rendering modes
+
+The engine requires WebGL 2. In the default `auto` mode it uses HDR when available. It switches to basic rendering if floating-point targets are unavailable, a shader fails to link, or the browser restores a lost context. The camera, floor and live geometry stay in place. The engine keeps that mode for subsequent scene loads.
+
+Read `scene.mode` after rendering to check for `hdr` or `basic`. To start directly in basic mode, use `createEngine(canvas, { mode: 'basic' })`. It draws the model in one pass with procedural finishes, contact shadows and floor cutaways. It skips texture downloads, baked lighting, reflections, water, weather effects and post-processing.
+
 ## Configure a world
 
 `build()` returns a fresh model with a merged `geometry` using the [builder attributes](engine/geometry.js). Use Y up and metres. The optional `focus` is a point of interest. `lighting` describes the sun, local lamps, ambient visibility, shadow bounds, exposure and fog. `environment` positions the reflection probe. Supply `assets.irradiance`, `assets.probes`, `atlasSize` and `probes` together to replace uniform ambient visibility with baked data.
@@ -113,7 +119,7 @@ Save `buffers.irradiance` and `buffers.relight` as gzip bytes and `buffers.probe
 
 ## Run a gallery scene
 
-Use Node.js 22.12 or later. Run `npm ci` and `npm run dev`, then open `/heliostat/` or `/meridian/` on the local server. The repository includes both sets of baked lighting. The browser needs WebGL 2 and `EXT_color_buffer_float`.
+Use Node.js 22.12 or later. Run `npm ci` and `npm run dev`, then open `/heliostat/` or `/meridian/` on the local server. The repository includes both sets of baked lighting. HDR requires `EXT_color_buffer_float`.
 
 This example renders a still in a Vite page with a canvas. The imports are relative to the project root. The gallery chooses a shared asset folder one level above its viewer pages.
 
