@@ -15,6 +15,8 @@ void main(){
 #ifdef FINISHES
     bool porcelain=kind==MAT_PORCELAIN;
     if(porcelain)kind=MAT_GLOSS;
+    // FXC can lose the output binding if unlit both writes color and discards.
+    if(kind==MAT_MESH&&fract(coord.y*18.)<.24&&fract(coord.x*76.)<.32)discard;
     if(unlit(kind,n))return;
 #endif
     float baseKind=baseMaterial(kind);

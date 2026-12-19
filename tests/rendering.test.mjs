@@ -143,6 +143,17 @@ test('invalid surface IDs, regions and fixture bindings fail before GPU compilat
   assert.throws(() => programs(w, [[1, 2, 3]]), /index/)
 })
 
+test('mesh cutouts stay in main, outside helpers writing the fragment output on D3D11', () => {
+  const world = sceneOptions({
+    build() {},
+    rendering: { materials: { types: { mesh: 4, luminaire: 5 } } },
+  })
+  const { fragment } = programs(world, [])
+  const [helpers, main] = fragment.split('void main()')
+  assert.doesNotMatch(helpers, /\bdiscard\s*;/)
+  assert.match(main, /MAT_MESH[^;]*discard;/)
+})
+
 test('local daylight works for fractional time zones, rotation and a DST transition', () => {
   const east = createSunPath({ latitude: 27.71, longitude: 85.32, timeZone: 'Asia/Kathmandu', bearing: 90 })
   assert.equal(east.solarDay('2026-02-14').offset, 345)

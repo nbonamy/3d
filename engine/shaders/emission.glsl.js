@@ -25,8 +25,6 @@ if(kind==MAT_LUMINAIRE){
     color=vec4(mix(fixture,emission,on),1.);
     return true;
 }
-if(kind==MAT_MESH&&fract(coord.y*18.)<.24&&fract(coord.x*76.)<.32)discard;
-
- return false;
+return false;
 }
 `
