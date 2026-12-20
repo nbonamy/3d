@@ -76,3 +76,9 @@ Use Node 22.12 or newer. Run `npm ci` and `npm run dev`. Open `/` for the galler
 Use the [shared engine in your own project](ENGINE.md#use-the-engine-in-another-project). Start with a procedural model and add [lighting, weather, materials, mirrors and cutaways](ENGINE.md#configure-a-world) as needed. Each project supplies its own assets.
 
 The [engine guide](ENGINE.md) covers [adding a scene](ENGINE.md#add-a-scene), [changing the light at runtime](ENGINE.md#change-the-light-at-runtime) and [when to rebake](ENGINE.md#when-to-bake).
+
+## Games
+
+[Play Rainline or Alpenglow](https://www.bonamy.fr/3d-games/). The selector loads gameplay previews and opens each game in the same tab.
+
+To build the games site, keep `3d-race` and `3d-snow` alongside this checkout and run `npm ci` in each project. Run `npm run games` here to preview [the selector](http://127.0.0.1:5194/3d-games/). Run `npm run games:test` against the preview or set `SITE` to a published URL with a trailing slash. `npm run games:build` writes the standalone site to `games/dist/3d-games/`.

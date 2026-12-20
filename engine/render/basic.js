@@ -1,4 +1,19 @@
-import { Color, DoubleSide, GLSL3, Mesh, Scene, ShaderMaterial, Vector2, Vector3 } from 'three'
+import { bindDetail } from './detail.js'
+import { skyVertex } from '../sky.js'
+import { createSprites } from './sprites.js'
+import {
+  BackSide,
+  BoxGeometry,
+  Color,
+  Matrix4,
+  DoubleSide,
+  GLSL3,
+  Mesh,
+  Scene,
+  ShaderMaterial,
+  Vector2,
+  Vector3,
+} from 'three'
 import { createContactMap } from '../contacts.js'
 import { sceneCamera } from '../world.js'
 import { sections } from './sections.js'
@@ -6,7 +21,6 @@ import { finishRules, materialDefines } from './surfaces.js'
 import { noise } from '../shaders/common.glsl.js'
 import { bump } from '../shaders/mesh.glsl.js'
 import textile from '../shaders/textile.glsl.js'
-import finishes from '../shaders/finishes.glsl.js'
 import vertex from '../shaders/stone.vert.js'
 import fragment, { inputs } from '../shaders/basic.frag.js'
 
@@ -15,6 +29,7 @@ import fragment, { inputs } from '../shaders/basic.frag.js'
 export function basicScene(renderer, world, previous) {
   const { rendering = {}, lighting } = world
   const model = previous?.model ?? world.build()
+  bindDetail(model.geometry, world.surfaces.defines)
   const camera = previous?.camera ?? sceneCamera(rendering.camera)
   camera.updateProjectionMatrix() // drop the previous frame's temporal jitter
   const parts = sections(rendering.sections)
@@ -23,6 +38,14 @@ export function basicScene(renderer, world, previous) {
   const old = previous?.uniforms
   const lamps = (power) => (power?.length ? power.reduce((a, b) => a + b, 0) / power.length : 0)
   const uniforms = {
+    ...world.surfaces.uniforms,
+    groundTransform: old?.groundTransform ?? { value: new Matrix4() },
+    cutoutMap: { value: world.cutoutMap },
+    motionBlur: old?.motionBlur ?? { value: 0 },
+    hemisphere: { value: rendering.hemisphere ?? 0 },
+    ledIntensity: old?.ledIntensity ?? { value: 1 },
+    haze: { value: new Vector3(...(rendering.haze?.color ?? lighting.skyTint)) },
+    hazeDensity: { value: rendering.haze?.density ?? 0 },
     floorIndex: old?.floorIndex ?? { value: 1 },
     clockAngles: old?.clockAngles ?? { value: new Vector2() },
     spinCenter: { value: world.focus },
@@ -39,19 +62,56 @@ export function basicScene(renderer, world, previous) {
     shafts: { value: 0 },
   }
   const scene = new Scene()
+  const sprites = rendering.sprites && createSprites(rendering.sprites, world.spriteMap)
+  if (sprites) scene.add(sprites.mesh)
   scene.background = new Color(...lighting.background)
+  let sky
+  if (world.sky && (world.skyMap || rendering.basicSky)) {
+    sky = new Mesh(
+      new BoxGeometry(2, 2, 2),
+      new ShaderMaterial({
+        glslVersion: GLSL3,
+        side: BackSide,
+        depthWrite: false,
+        uniforms: { ...uniforms, solar: uniforms.sun, panorama: { value: world.skyMap } },
+        vertexShader: skyVertex,
+        fragmentShader: `
+        ${world.skyMap ? 'uniform sampler2D panorama;' : ''}
+        uniform vec3 skyTint,sun,solar;
+        uniform float time;
+        const float PI=3.14159265;
+        in vec3 direction;
+        out vec4 color;
+        ${noise}
+        vec3 skyRadiance(vec3 d){return skyTint*(.85-.44*max(d.y,0.));}
+        ${world.sky}
+        void main(){color=linearToOutputTexel(vec4(atmosphere(normalize(direction)),1.));}
+      `,
+      }),
+    )
+    sky.frustumCulled = false
+    sky.renderOrder = 1000
+    scene.add(sky)
+  }
   const material = new ShaderMaterial({
     glslVersion: GLSL3,
     side: DoubleSide,
     defines: {
+      ...world.surfaces.defines,
       SECTION_TRANSFORM: 1,
       FINISHES: !!rendering.materials,
       ...materialDefines(rendering.materials?.types),
     },
     vertexShader: parts.vertex + vertex,
     fragmentShader: [
-      inputs, parts.shared, parts.fragment, noise, textile, palette, visibility,
-      ...(rendering.materials ? [bump, finishes] : []),
+      inputs,
+      parts.shared,
+      parts.fragment,
+      noise,
+      textile,
+      palette,
+      visibility,
+      ...(rendering.materials ? [bump, world.surfaces.shader] : []),
       fragment,
     ].join('\n'),
     uniforms,
@@ -59,6 +119,8 @@ export function basicScene(renderer, world, previous) {
   scene.add(new Mesh(model.geometry, material))
   return {
     mode: 'basic',
+    setSprites: sprites?.setSprites,
+    setLensDrops() {},
     renderer,
     model,
     camera,
@@ -86,12 +148,16 @@ export function basicScene(renderer, world, previous) {
       uniforms.time.value = time
       renderer.render(scene, camera)
     },
+    setShadowCenter() {},
     reset() {},
     relight() {},
     moved() {
       contacts?.update()
     },
     dispose() {
+      sky?.geometry.dispose()
+      sky?.material.dispose()
+      sprites?.dispose()
       contacts?.dispose()
       material.dispose()
       model.geometry.dispose()

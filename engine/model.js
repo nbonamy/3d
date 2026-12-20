@@ -149,30 +149,56 @@ export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sec
     decor = true
     for (const fn of extras) fn()
     const built = builder.finish()
-    const pos = built.geometry.attributes.position
+    const { geometry } = built
+    const { position, normal } = geometry.attributes
     const updates = new Map()
+    const point = new T.Vector3(),
+      direction = new T.Vector3()
+    const translation = new T.Matrix4(),
+      bounds = new T.Box3(),
+      sphere = new T.Sphere()
     for (const { item, start, count } of ranges) {
       const { x, y = 0, z } = item
-      const base = pos.array.slice(start * 3, (start + count) * 3)
+      // Negative lightmap X selects probes. Tag the unused Y for camera blur.
+      for (let i = start; i < start + count; i++) geometry.attributes.lm.setY(i, -2)
+      const base = position.array.slice(start * 3, (start + count) * 3)
+      const normals = normal.array.slice(start * 3, (start + count) * 3)
+      const local = new T.Box3().setFromArray(base)
       if (!updates.has(item)) updates.set(item, [])
-      updates.get(item).push(() => {
+      updates.get(item).push((matrix) => {
+        const transform = matrix ?? translation.makeTranslation(item.x - x, (item.y ?? 0) - y, item.z - z)
         for (let i = 0; i < count; i++) {
-          pos.setX(start + i, base[3 * i] + (item.x - x))
-          pos.setY(start + i, base[3 * i + 1] + ((item.y ?? 0) - y))
-          pos.setZ(start + i, base[3 * i + 2] + (item.z - z))
+          point
+            .fromArray(base, i * 3)
+            .applyMatrix4(transform)
+            .toArray(position.array, (start + i) * 3)
+          direction
+            .fromArray(normals, i * 3)
+            .transformDirection(transform)
+            .toArray(normal.array, (start + i) * 3)
         }
-        pos.addUpdateRange(3 * start, 3 * count)
-        pos.needsUpdate = true
+        for (const attr of [position, normal]) {
+          attr.addUpdateRange(3 * start, 3 * count)
+          attr.needsUpdate = true
+        }
+        // Keep conservative culling bounds without scanning the static world on each frame.
+        bounds.copy(local).applyMatrix4(transform)
+        geometry.boundingBox?.union(bounds)
+        geometry.boundingSphere?.union(bounds.getBoundingSphere(sphere))
       })
+    }
+    function updateTransform(item, matrix) {
+      const changes = updates.get(item)
+      if (!changes) throw Error('Unknown movable object')
+      for (const update of changes) update(matrix)
     }
     return {
       ...built,
+      updateTransform,
       updatePosition(item) {
-        const changes = updates.get(item)
-        if (!changes) throw Error('Unknown movable object')
-        for (const update of changes) update()
-        built.geometry.boundingBox = null
-        built.geometry.boundingSphere = null
+        updateTransform(item)
+        geometry.boundingBox = null
+        geometry.boundingSphere = null
       },
     }
   }

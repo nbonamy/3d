@@ -25,7 +25,7 @@ function panorama(width) {
 
 // A rotation-only box is behind opaque geometry and ahead of transparent
 // particles in the render order, including the mirror and the lighting probe.
-const vertex = /* glsl */ `
+export const skyVertex = /* glsl */ `
 out vec3 direction;
 void main(){
     direction=position;
@@ -47,6 +47,7 @@ export function createSky(world, uniforms, volume, shader, post, draw, maxSize) 
   const fast = panorama(512)
   const full = panorama(Math.min(maxSize, 2560))
   Object.assign(uniforms, {
+    panorama: { value: world.skyMap },
     solar: { value: (night ? below : sun).clone() },
     lunar: { value: (night ? sun : below).clone() },
     skyWeather: { value: new T.Vector4(cover, 0, 0, 0) },
@@ -65,13 +66,14 @@ export function createSky(world, uniforms, volume, shader, post, draw, maxSize) 
     common +
     sky +
     stars +
+    (world.skyMap ? 'uniform sampler2D panorama;\n' : '') +
     world.sky +
     `
 in vec3 direction;
 out vec4 color;
 void main(){color=vec4(atmosphere(normalize(direction)),1.);}
 `
-  const material = shader(vertex, fragment, uniforms, { side: T.BackSide, depthWrite: false })
+  const material = shader(skyVertex, fragment, uniforms, { side: T.BackSide, depthWrite: false })
   const mesh = new T.Mesh(new T.BoxGeometry(2, 2, 2), material)
   mesh.frustumCulled = false
   mesh.renderOrder = 1000

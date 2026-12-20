@@ -12,13 +12,17 @@
     "pack": "npm run build && node tools/single.mjs",
     "posters": "node tools/posters.mjs",
     "gallery": "node tests/gallery-browser.mjs",
-    "smoke": "node tests/options-browser.mjs && node tests/compatibility-browser.mjs && node tests/smoke.mjs && node tests/water-browser.mjs && node tests/music-browser.mjs && node tests/scenes-browser.mjs && node tests/sky-browser.mjs",
-    "tour": "node tools/tour.mjs"
+    "smoke": "node tests/progress-browser.mjs && node tests/options-browser.mjs && node tests/materials-browser.mjs && node tests/motion-browser.mjs && node tests/spray-browser.mjs && node tests/outdoor-browser.mjs && node tests/compatibility-browser.mjs && node tests/smoke.mjs && node tests/water-browser.mjs && node tests/music-browser.mjs && node tests/scenes-browser.mjs && node tests/sky-browser.mjs",
+    "tour": "node tools/tour.mjs",
+    "games:build": "node games/build.mjs",
+    "games": "npm run games:build && vite preview games --host 127.0.0.1 --port 5194 --strictPort",
+    "games:test": "node tests/games-browser.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@fontsource/barlow-condensed": "^5.3.1",
     "@fontsource/cormorant-garamond": "^5.3.1",
     "playwright": "^1.66.0",
     "pngjs": "^7.0.0",

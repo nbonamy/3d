@@ -17,7 +17,8 @@ try {
   )
   await page.goto(server.resolvedUrls.local[0] + 'fixture.html')
   const result = await page.evaluate(async () => {
-    const { createEngine, createBuilder, createSunPath, daylight } = await import('/engine/index.js')
+    const { createEngine, createBuilder, createModelBuilder, createSunPath, daylight } =
+      await import('/engine/index.js')
     const engine = createEngine(document.querySelector('canvas'))
     const world = {
       build() {
@@ -66,6 +67,95 @@ try {
       gl.readPixels(160, 120, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, data)
       results.push([app.camera.fov, app.camera.near, app.camera.far, gl.getError(), ...data])
     }
+    // A half-transparent sign in front of a red wall. Check that the open
+    // half reveals the wall, and that vertical faces respond to sky fill.
+    const atlas = document.createElement('canvas')
+    atlas.width = atlas.height = 32
+    const ctx = atlas.getContext('2d')
+    ctx.fillStyle = '#00ff00'
+    ctx.fillRect(0, 0, 16, 32)
+    const cutouts = []
+    for (const hemisphere of [0, 1]) {
+      const fixture = await engine.load({
+        build() {
+          const b = createModelBuilder(64)
+          b.patch(1, 1, (u, v) => [2 * u - 1, 2 * v - 1, 0], [1, 1, 1, 25])
+          b.box(0, 0, -1.5, 6, 4, 0.02, [1, 0, 0, 8], 0)
+          return b.finish()
+        },
+        aperture: 0,
+        textures: { cutout: atlas.toDataURL() },
+        lighting: { sun: [-1, 0, 1], sunlight: [0, 0, 0], skyTint: [0.5, 0.5, 0.5], shadowRadius: 3 },
+        rendering: {
+          hemisphere,
+          materials: { types: { cutout: 25 } },
+          temporal: false,
+          volumetrics: false,
+          shadow: { size: 128 },
+        },
+      })
+      fixture.resize(320, 240)
+      fixture.camera.position.set(0, 0, 3)
+      fixture.render(0)
+      const gl = fixture.renderer.getContext()
+      const pixel = (x) => {
+        const rgba = new Uint8Array(4)
+        gl.readPixels(x, 120, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba)
+        return Array.from(rgba)
+      }
+      const left = pixel(110),
+        right = pixel(210)
+      fixture.uniforms.sunlight.value.set(1, 1, 1)
+      fixture.render(1)
+      cutouts.push([fixture.mode, left, right, pixel(228), pixel(295)])
+    }
+    const beam = await engine.load({
+      build() {
+        const b = createModelBuilder(64)
+        b.box(0, 0, 0, 5, 3, 0.1, [0.6, 0.6, 0.6, 8])
+        return b.finish()
+      },
+      aperture: 0,
+      lighting: {
+        lamps: [
+          [0, 0, 2],
+          [0, 0, 2],
+        ],
+        lampColor: [8, 8, 8],
+        lampRange: [0.25, 1],
+        sunlight: [0, 0, 0],
+        ambient: 0,
+      },
+      rendering: {
+        lighting: {
+          fixtures: {
+            lights: [
+              { cone: 1, color: [0, 1, 0] },
+              { color: [1, 0, 0], spot: { direction: [-1, 0, -2], inner: 4, outer: 10, range: [3, 5] } },
+            ],
+          },
+        },
+        shadow: { size: 128 },
+        temporal: false,
+        volumetrics: false,
+      },
+    })
+    beam.resize(320, 240)
+    beam.camera.position.set(0, 0, 4)
+    function sampleBeam() {
+      beam.render(1)
+      const gl = beam.renderer.getContext()
+      return [85, 160, 235].map((x) => {
+        const pixel = new Uint8Array(4)
+        gl.readPixels(x, 120, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+        return pixel[0]
+      })
+    }
+    const leftBeam = sampleBeam()
+    beam.uniforms.fixtureDirection.value[1].set(1, 0, -2).normalize()
+    const rightBeam = sampleBeam()
+    beam.uniforms.fixtureColor.value[1].set(0, 0, 0, 0)
+    const off = sampleBeam()
     const [first, second] = await Promise.all([engine.load(world), engine.load(world)])
     const superseded = first === null && !!second
     engine.dispose()
@@ -76,8 +166,17 @@ try {
     } catch {
       disposed = true
     }
-    return { results, superseded, disposed }
+    return { results, superseded, disposed, cutouts, leftBeam, rightBeam, off }
   })
+  const { leftBeam, rightBeam, off } = result
+  assert.ok(leftBeam[0] > leftBeam[2] + 100 && rightBeam[2] > rightBeam[0] + 100)
+  assert.ok(leftBeam[1] < 30 && rightBeam[1] < 30 && off.every((red) => red < 30))
+  for (const [mode, left, right, shadow, lit] of result.cutouts) {
+    assert.equal(mode, 'hdr')
+    assert.ok(lit[0] > shadow[0] + 30, JSON.stringify({ shadow, lit }))
+    assert.ok(left[1] > left[0] + 50 && right[0] > right[1] + 50)
+  }
+  assert.ok(result.cutouts[0][1][1] > result.cutouts[1][1][1] + 15)
   assert.deepEqual(errors, [])
   assert.deepEqual(assets, [])
   assert.ok(result.superseded && result.disposed)

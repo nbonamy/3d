@@ -1,7 +1,11 @@
+import { bindDetail } from './render/detail.js'
 import * as T from 'three'
 import { rng } from './geometry.js'
 import { sceneCamera } from './world.js'
 import { createSky } from './sky.js'
+import { createGlass } from './render/glass.js'
+import { createLensDrops } from './render/lens.js'
+import { createSprites } from './render/sprites.js'
 import { programs } from './render/programs.js'
 import { createMirrors } from './mirrors.js'
 import { createContactMap } from './contacts.js'
@@ -37,6 +41,8 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   const { sun, sunlight, core = world.focus, lamps = [], shadowRadius, shadowCenter } = lighting
   const { shadow: shadows = {}, weather } = options
   const dust = weather?.particles ?? world.dust ?? { min: [0, 0, 0], size: [1, 1, 1], count: 0 }
+  const temporalAA = options.temporal !== false
+  const sharp = options.sprites?.sharp === true
   const contacts = options.contacts && createContactMap(options.contacts)
   const pipeline = programs(world, lamps, layers, contacts)
   const { common, defines } = pipeline
@@ -60,11 +66,12 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     shadows.near ?? 0.1,
     shadows.far ?? 66,
   )
+  const center = v3(...shadowCenter)
   light.position
     .copy(sun)
     .multiplyScalar(shadows.distance ?? 31)
-    .add(v3(...shadowCenter))
-  light.lookAt(...shadowCenter)
+    .add(center)
+  light.lookAt(center)
   const size = Math.min(renderer.capabilities.maxTextureSize, shadows.size ?? 3072)
   const shadow = new T.WebGLRenderTarget(size, size)
   const z = (shadow.depthTexture = new T.DepthTexture(size, size))
@@ -75,6 +82,8 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     main = hdr(true),
     fog = hdr(),
     combined = hdr()
+  const sprites =
+    options.sprites && createSprites(options.sprites, world.spriteMap, sharp && main.depthTexture, temporalAA)
   const env = new T.WebGLCubeRenderTarget(environment.resolution ?? 256, {
     type: T.HalfFloatType,
     generateMipmaps: true,
@@ -97,6 +106,12 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     bulb: u(v3(...(lighting.bulb ?? [0, 0, 0]))),
     environmentCenter: u(environment.center),
     environmentExclusion: u(environment.exclude),
+    sceneProjection: u(camera.projectionMatrix),
+    reflectionDistance: u(options.reflections?.distance ?? 23),
+    reflectionRipple: u(options.reflections?.ripple ?? 1),
+    haze: u(v3(...(options.haze?.color ?? lighting.skyTint))),
+    hazeDensity: u(options.haze?.density ?? 0),
+    sunGlow: u(options.haze?.sunGlow ?? 0),
     fogDensity: u(lighting.fog),
     fogRange: u(lighting.fogRange ?? 33),
     dustIntensity: u(dust.intensity ?? 1),
@@ -107,6 +122,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     spinCenter: u(world.focus),
     shadowAtlas: u(z),
     lightMatrix: u(matrix(light)),
+    shadowFade: u(0),
     bronzeMap: u(bronze),
     stoneMap: u(stone),
     lightmap: u(lightmap),
@@ -121,7 +137,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     time: u(0),
     bounce: u(1),
     pass: u(0),
-    shafts: u(1),
+    shafts: u(options.volumetrics === false ? 0 : 1),
     exposure: u(lighting.exposure),
     steps: u(56),
     eye: u(camera.position),
@@ -133,13 +149,17 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   }
   const model = world.build()
   const { geometry } = model
+  bindDetail(geometry, defines)
   const mesh = new T.Mesh(
     geometry,
     shader(pipeline.vertex, pipeline.fragment, uniforms, { side: T.DoubleSide, defines }),
   )
   scene.add(mesh)
+  const glass = defines.HAS_TINTED_GLASS && createGlass(geometry, pipeline, uniforms, options)
+  if (glass) scene.add(glass)
+  if (sprites && !sharp) scene.add(sprites.mesh)
   const mirrors = options.mirrors && createMirrors(options.mirrors, renderer, camera, mesh, uniforms)
-  const depthOnly = shader(pipeline.vertex, 'out vec4 frag; void main(){frag=vec4(1.);}', uniforms, {
+  const depthOnly = shader(pipeline.vertex, pipeline.depth, uniforms, {
     side: T.DoubleSide,
     colorWrite: false,
     defines,
@@ -213,8 +233,12 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   scene.add(sky.mesh)
   const air = post(common + depth + volume),
     resolve = post(common + depth + compose)
-  let history = hdr(),
-    result = hdr(),
+  if (world.surfaces.reflections && options.reflections !== false) {
+    resolve.defines.SCREEN_REFLECTIONS = 1
+    if (defines.SCATTER_HIGHLIGHTS) resolve.defines.SCATTER_HIGHLIGHTS = 1
+  }
+  let history = temporalAA ? hdr() : null,
+    result = temporalAA || sharp ? hdr() : null,
     samples = 0
   const prev = new T.Matrix4()
   const aa = post(depth + temporal, {
@@ -230,10 +254,17 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   const grade = post(common + finish, {
     ...uniforms,
     base: u(combined.texture),
+    spriteLayer: u(null),
+    hasSpriteLayer: u(false),
+    previousVP: u(prev),
+    shutter: u(0),
     halo: u(levels[0].end.texture),
     wide: u(levels[1].end.texture),
     glow: u(levels[2].end.texture),
   })
+  const drops = options.lens && createLensDrops(options.lens, grade.uniforms)
+  const clearColor = new T.Color()
+  if (drops) quad.add(drops.mesh)
   function resize(width, height, ratio = 1) {
     const w = Math.floor(width * ratio),
       h = Math.floor(height * ratio)
@@ -242,8 +273,9 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     camera.aspect = width / height
     camera.updateProjectionMatrix()
     main.setSize(w, h)
-    history.setSize(w, h)
-    result.setSize(w, h)
+    drops?.resize(w, h)
+    history?.setSize(w, h)
+    result?.setSize(w, h)
     samples = 0
     combined.setSize(w, h)
     mirror?.setSize(Math.ceil(w * 0.75), Math.ceil(h * 0.75))
@@ -256,15 +288,33 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   function reset() {
     samples = 0
   }
-  function relight(state) {
-    if (state) sky.set(state)
+  function setShadowCenter(x, y, z) {
+    center.set(x, y, z)
+    uniforms.shadowFade.value = 1
+    updateLight()
+  }
+  function updateLight() {
     light.position
       .copy(uniforms.sun.value)
       .multiplyScalar(shadows.distance ?? 31)
-      .add(v3(...shadowCenter))
-    light.lookAt(...shadowCenter)
+      .add(center)
+    light.lookAt(center)
+    light.updateProjectionMatrix()
+    if (uniforms.shadowFade.value) {
+      // Anchor the map's texel lattice to the world while its window moves.
+      const e = matrix(light).elements
+      for (const i of [12, 13]) {
+        const texels = (e[i] * size) / 2
+        light.projectionMatrix.elements[i] += ((Math.round(texels) - texels) * 2) / size
+      }
+      light.projectionMatrixInverse.copy(light.projectionMatrix).invert()
+    }
     uniforms.lightMatrix.value.copy(matrix(light))
     shadowTime = -1
+  }
+  function relight(state) {
+    if (state) sky.set(state)
+    updateLight()
     bakedEnvironment = undefined
     reset()
   }
@@ -287,7 +337,8 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     }
     return value
   }
-  let shadowTime = -1
+  let shadowTime = -1,
+    shadowVersion = -1
   function render(time, still = false) {
     if (sky.update()) {
       bakedEnvironment = undefined
@@ -296,15 +347,20 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     if (waves) uniforms.rippleMap.value = waves.updatePool(time)
     const frame = samples % 32
     uniforms.frame.value = frame
-    camera.projectionMatrix.elements[8] = (2 * (halton(frame + 1, 2) - 0.5)) / main.width
-    camera.projectionMatrix.elements[9] = (2 * (halton(frame + 1, 3) - 0.5)) / main.height
-    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
+    if (temporalAA) {
+      camera.projectionMatrix.elements[8] = (2 * (halton(frame + 1, 2) - 0.5)) / main.width
+      camera.projectionMatrix.elements[9] = (2 * (halton(frame + 1, 3) - 0.5)) / main.height
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
+    }
     uniforms.focus.value = camera.position.distanceTo(world.focus)
     uniforms.time.value = time
     camera.updateMatrixWorld()
+    if (glass) glass.visible = false
+    if (sprites) sprites.mesh.visible = false
     motes.visible = false
     if (pool) pool.visible = false
-    if (time !== shadowTime) {
+    if (time !== shadowTime || shadowVersion !== geometry.attributes.position.version) {
+      shadowVersion = geometry.attributes.position.version
       cast()
       shadowTime = time
     }
@@ -326,21 +382,43 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
       uniforms.mirror.value = mirror.texture
       uniforms.mirrorDepth.value = mirror.depthTexture
     }
+    if (glass) glass.visible = true
+    if (sprites) sprites.mesh.visible = true
     motes.visible = true
     uniforms.pass.value = 0
     renderer.setRenderTarget(main)
     renderer.render(scene, camera)
-    draw(fog, air)
+    if (uniforms.shafts.value !== 0) draw(fog, air)
     draw(combined, resolve)
-    aa.uniforms.history.value = history.texture
-    aa.uniforms.weight.value = still ? samples / (samples + 1) : Math.min(0.814, samples / (samples + 1))
-    aa.uniforms.still.value = still
-    draw(result, aa)
-    prev.copy(matrix(camera))
-    let source = result.texture
+    if (temporalAA) {
+      aa.uniforms.history.value = history.texture
+      aa.uniforms.weight.value = still ? samples / (samples + 1) : Math.min(0.814, samples / (samples + 1))
+      aa.uniforms.still.value = still
+      draw(result, aa)
+      const prior = history
+      history = result
+      result = prior
+    }
+    // The previous history target is free after the swap. Keep stretched
+    // particles out of the next frame's history and the background's motion vector.
+    const showSprites = sharp && sprites.mesh.geometry.instanceCount > 0
+    grade.uniforms.hasSpriteLayer.value = showSprites
+    grade.uniforms.spriteLayer.value = showSprites ? result.texture : null
+    if (showSprites) {
+      const alpha = renderer.getClearAlpha()
+      renderer.getClearColor(clearColor)
+      renderer.setRenderTarget(result)
+      renderer.setClearColor(0, 0)
+      try {
+        renderer.render(sprites.mesh, camera)
+      } finally {
+        renderer.setClearColor(clearColor, alpha)
+      }
+    }
+    let source = (history ?? combined).texture
     grade.uniforms.base.value = source
     for (const { tmp, end } of levels) {
-      blur.uniforms.prefilter.value = source === result.texture
+      blur.uniforms.prefilter.value = source === grade.uniforms.base.value
       blur.uniforms.source.value = source
       blur.uniforms.direction.value.set(1 / tmp.width, 0)
       draw(tmp, blur)
@@ -350,13 +428,19 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
       draw(end, blur)
       source = end.texture
     }
+    grade.uniforms.shutter.value = samples && !still ? uniforms.motionBlur.value : 0
+    // Only the final draw sees lens water. It never feeds temporal history.
+    if (drops) drops.mesh.visible = drops.mesh.geometry.instanceCount > 0
     draw(null, grade)
-    const prior = history
-    history = result
-    result = prior
+    if (drops) drops.mesh.visible = false
+    prev.copy(matrix(camera))
     samples++
   }
   function dispose() {
+    glass?.material.dispose()
+    glass?.geometry.dispose()
+    drops?.dispose()
+    sprites?.dispose()
     contacts?.dispose()
     mirrors?.dispose()
     waves?.dispose()
@@ -391,6 +475,8 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   }
   return {
     model,
+    setSprites: sprites?.setSprites,
+    setLensDrops: drops?.setLensDrops,
     camera,
     uniforms,
     resize,
@@ -401,6 +487,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     waves,
     dispose,
     setLevel,
+    setShadowCenter,
     moved,
     environment: environmentState,
   }

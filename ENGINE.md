@@ -1,6 +1,6 @@
 # Shared 3D engine
 
-[Heliostat](demos/heliostat/index.js) and [Meridian](demos/meridian/index.js) share a Three.js renderer, a procedural sky and a C++ diffuse light baker. Each scene supplies its own geometry, camera views, lighting and horizon. The [viewer](src/main.js) owns input, navigation between scenes and music.
+The engine provides geometry, materials, lighting, animation and rendering. Applications choose the assets, material bindings, camera behavior, controls and simulation. [Heliostat](demos/heliostat/index.js) and [Meridian](demos/meridian/index.js) share a Three.js renderer, a procedural sky and a C++ diffuse light baker. The [viewer](src/main.js) owns input, navigation between scenes and music.
 
 ## Use the engine in another project
 
@@ -9,6 +9,8 @@ Install the [Git dependency](https://github.com/nbonamy/3d) alongside Three.js. 
 ```sh
 npm install "@nbonamy/3d@git+https://github.com/nbonamy/3d.git" three@0.187.0
 ```
+
+To work on the engine alongside an application, install dependencies in the sibling `../3d` checkout first. From the application, run `npm install --no-save @nbonamy/3d@file:../3d` to link that checkout while keeping the GitHub dependency and lockfile intact. Run `npm ci` in the application to restore the pinned version.
 
 This module renders a studio study into a `<canvas>`. It uses regular ES modules, including for the GLSL sources. You can start with procedural geometry, neutral materials and a uniform ambient term before adding textures or a light bake.
 
@@ -34,11 +36,13 @@ for (let frame = 0; frame < 16; frame++) scene.render(0, true)
 
 For a nested page use `createEngine(canvas, { assetBase: './', textures: { stone: 'stone.jpg', bronze: 'bronze.jpg' } })`. A world can override either texture or the base. Paths with a leading slash are relative to this base, too. Absolute URLs, blobs and data URLs pass through. For an offline viewer, `embedded` maps original paths to data URLs. Textures are shared while referenced and released on replacement or disposal.
 
+Use `engine.load(world, { onProgress })` to track assets before `world.build()`. The callback receives `{ completed, total }` at zero and after each distinct request settles. The count includes cached and embedded textures and any baked lighting the selected renderer needs. Shared textures count once. Generated defaults are skipped, so an empty load reports `{ completed: 0, total: 0 }`. Updates stop on failure, replacement or disposal. Await the load promise to check success and get the scene.
+
 ## Rendering modes
 
 The engine requires WebGL 2. In the default `auto` mode it uses HDR when available. It switches to basic rendering if floating-point targets are unavailable, a shader fails to link, or the browser restores a lost context. The camera, floor and live geometry stay in place. The engine keeps that mode for subsequent scene loads.
 
-Read `scene.mode` after rendering to check for `hdr` or `basic`. To start directly in basic mode, use `createEngine(canvas, { mode: 'basic' })`. It draws the model in one pass with procedural finishes, contact shadows and floor cutaways. It skips texture downloads, baked lighting, reflections, water, weather effects and post-processing.
+Read `scene.mode` after rendering to check for `hdr` or `basic`. To start directly in basic mode, use `createEngine(canvas, { mode: 'basic' })`. It draws the model in one pass with procedural finishes, contact shadows and floor cutaways. It keeps silhouette textures, sprites and distance haze while skipping stone and bronze maps, baked lighting, reflections, water, precipitation and post-processing.
 
 ## Configure a world
 
@@ -50,7 +54,7 @@ Put optional passes and surface choices in `world.rendering`. The engine compose
 | --- | --- |
 | `camera` | Set `fov` in degrees and `near` and `far` in metres. Both water and reflective surfaces use the same depth range. |
 | `shadow`, `occlusion` | Choose shadow `size`, light `distance` and clip planes. Set `occlusion.temporal` to rotate samples across frames, or set `strength` to zero to disable darkening. |
-| [`materials`](engine/render/surfaces.js) | Bind named finishes to local IDs with `types`, for example `{ paint: 8, hardwood: 10, steel: 12 }`. Specify tile patterns, decking pitch, glass, visible windows, recesses, emitter colors and contact occluders in world units. |
+| [`materials`](engine/render/surfaces.js) | Define [surfaces](#define-surfaces) by their properties or bind presets to local IDs with `types`, for example `{ paint: 8, hardwood: 10, steel: 12 }`. |
 | [`sections`](engine/render/sections.js) | Pack groups with a `stride`. Set `hidden`, `overviewOnly`, `scenery`, material IDs in `nonCasters` and camera-dependent wall visibility. Each `overview.levels` entry can hide sections, clip geometry, define a floor opening or place a backdrop. Call `scene.setLevel(1)` for the first level. |
 | [`lighting`](engine/render/lights.js) | Define circuits, ordered regions, fixtures, vertical boundaries, transition volumes, portals, light spill and shield planes. `fixtures.lights` follows the order of `world.lighting.lamps`. |
 | [`responses`](engine/layers.js) | Blend seasonal bakes and independent circuit contributions. `tintBounce` also applies the sky tint to the indirect sky response. |
@@ -60,6 +64,40 @@ Put optional passes and surface choices in `world.rendering`. The engine compose
 | [`exposure`](engine/render/environment.js) | Configure overview brightness, shaft sample counts and indoor/outdoor adaptation. |
 
 Bounds use axis ranges such as `{ x: [-2, 2], z: [0, null] }`. The lower endpoint is inclusive, the upper endpoint exclusive. Null endpoints and missing axes are unbounded. Regions use the first matching entry. Circuit and room IDs start at zero.
+
+### Define surfaces
+
+Use `rendering.materials.surfaces` to choose texture mapping, relief, roughness and reflection independently. Each `id` matches the fourth component of the model's material. Keep IDs unique across surfaces and named presets. For example, a gallery can reuse the same image on a framed print and a curved wall, with a reflective floor underneath.
+
+```js
+world.textures = { artwork: 'print.webp' }
+world.rendering = {
+  materials: {
+    surfaces: [
+      { id: 4, texture: 'artwork', projection: 'uv' },
+      { id: 5, texture: 'artwork', projection: 'triplanar', tileSize: 2, relief: 0.002 },
+      { id: 12, roughness: 0.08, reflection: 0.8 },
+    ],
+  },
+  reflections: { distance: 10, ripple: 0 },
+}
+```
+
+- `texture` selects an sRGB image by key. Its color multiplies the mesh tint. Omit the key to use the mesh color alone.
+- `projection` defaults to mesh `uv`. Use `xz` for a horizontal world projection or `triplanar` to blend three projections on curved and steep surfaces. `tileSize` sets the repeat interval in UV units or world metres and defaults to 1.
+- `relief` scales luminance into bump height in metres and defaults to 0. `roughness` runs from smooth (0) to rough (1) and defaults to 0.65.
+- `reflection` controls reflection strength from 0 (default) to 1 in HDR. The environment probe supplies offscreen reflections. Set `rendering.reflections` to `false` to skip screen-space tracing, or configure the trace distance in metres, ripple strength and optional highlight scattering with `{ distance: 23, ripple: 1, scatter: true }`.
+
+### Layer surface details
+
+Use `rendering.materials.layers` to add detail to a surface or a named finish by local ID. Each ID takes one layer. For example, a weathered metal panel can combine a painted wear mask with reflective flecks and water droplets.
+
+```js
+world.textures.patina = 'patina.png'
+world.rendering.materials.layers = [{ id: 12, mask: 'patina', flakes: 0.4, beads: 0.6 }]
+```
+
+The mask uses repeating mesh UVs and linear RGB. Red darkens the base color and reflection, green reduces reflection and drains water on wet finishes, and blue increases roughness. Black preserves the original surface. `flakes` and `beads` range from 0 to 1 and default to 0. Both stay anchored to the original geometry as rigid objects move.
 
 ### Build movable objects
 
@@ -84,6 +122,85 @@ const scene = await engine.load(world)
 marker.x += 0.5
 scene.model.updatePosition(marker)
 scene.moved()
+```
+
+### Outdoor lighting and foliage
+
+Use `rendering.hemisphere` from 0 to 1 to reduce ambient light on surfaces facing the ground. The default is 0. With 0.55, upward normals receive full ambient light, vertical faces 72.5% and undersides 45%. This is especially useful for scenes without baked lighting.
+
+For two-sided leaves or fences, bind `rendering.materials.types.cutout` to an unused material ID and set `world.textures.cutout` to an sRGB image URL or data URL. Map the geometry UVs to the image and use linear material RGB as a tint. Pixels with alpha below 0.45 leave holes in both the visible surface and its real-time shadow. A single quad draws both sides. Leave space between atlas cells to avoid bleeding at a distance.
+
+### Animate rigid parts and wet surfaces
+
+Build each moving part around its pivot inside `model.movable(part, buildLocal)`. Before rendering, pass an absolute local-to-world Three.js `Matrix4` to `scene.model.updateTransform(part, matrix)`. Use rotation and translation only. Each update starts from the original vertices and normals and uploads just the ranges for this part. Give separately rotating parts their own keys and compose their world matrices in the application. Dynamic shadows follow the geometry. Reserve `scene.moved()` for refreshing contact maps and the environment capture.
+
+For fast outdoor motion, these options go in `world.rendering`.
+
+```js
+{
+  materials: { types: { wetAsphalt: 26, clearcoat: 27, led: 28 } },
+  groundShadow: { size: [1.9, 4.3], opacity: 0.8 },
+  haze: { color: [0.19, 0.24, 0.32], density: 0.004 },
+  reflections: { distance: 45, ripple: 0.5 },
+  sprites: { capacity: 500, sharp: true, color: [0.55, 0.63, 0.74] },
+  temporal: false,
+  volumetrics: false,
+  occlusion: { strength: 0 },
+}
+```
+
+- `wetAsphalt` varies the water film and grain in world space. `clearcoat` gives paint a glossy finish. `led` multiplies linear RGB by `scene.uniforms.ledIntensity.value` (default 1) across all emitters of that type.
+- Copy a rigid pose into `scene.uniforms.groundTransform.value` to place one soft contact shadow at the ground surface. Its local X and Z axes follow the width and length in metres. Align local Y with the ground normal.
+- `scene.setSprites([{ x, y, z, size, opacity }])` replaces the visible particles. Supply world coordinates and height in metres, with opacity from 0 to 1. Optional `aspect` sets width divided by height, and `rotation` turns the sprite counterclockwise in radians. Set `world.textures.sprite` to an image with an alpha mask. Pass `textured: false` on individual particles to use the soft radial falloff. Set a particle’s `color: [r, g, b]` in linear RGB to override the batch tint. Stay within the configured capacity. Pass an empty array to clear the batch.
+- For rain or spray already stretched along its velocity, set `sprites.sharp: true`. HDR draws the particles with scene depth in a separate layer after temporal filtering, bloom and camera blur. Lens drops still refract the layer.
+- Haze density is exponential per metre. In HDR, set `haze.sunGlow` to a nonnegative multiplier of `lighting.sunlight` to brighten distant haze toward the sun. It defaults to 0. This directional glow leaves the sky unchanged and works independently of volumetric shafts.
+- Temporal filtering, projection jitter, volumetric light shafts and screen-space ambient occlusion are disabled in this example. Set `world.aperture` to 0 for a sharp chase camera.
+
+### Water on the camera lens
+
+Enable `rendering.lens = { capacity: 64 }` to refract the HDR image through individual drops. The application controls their positions and lifetime. Each call replaces the entire list.
+
+```js
+scene.setLensDrops([{ x: 0.18, y: 0.77, size: 0.032, aspect: 0.85, opacity: 0.7 }])
+```
+
+Coordinates run from 0 to 1 from the bottom left. Size is the diameter as a fraction of viewport height. Aspect is width divided by height. Aspect and opacity default to 1. Call `scene.setLensDrops([])` to clear the lens before rendering a photograph. Drops stay out of reflections and temporal history. Basic mode accepts the list without drawing it.
+
+### Outdoor surfaces, sky and camera motion
+
+Choose local IDs for optional presets in `rendering.materials.types`. Supply paths or data URLs in `world.textures`.
+
+| Finish | Configuration |
+| --- | --- |
+| `wetAsphalt`, `roadPaint` | Enable `rendering.asphalt = { tileSize: 4, wetness: 1, relief: 1 }`. Both materials use the same aggregate. Paint takes its tint from the model with a worn finish and weaker reflections. The optional linear `textures.asphalt` PNG packs height in red, roughness in green and albedo in blue (0.5 neutral). Keep alpha opaque. |
+| `snow`, `ice`, `cliff` | Set `textures.snow`, `textures.ice` or `textures.cliff` to a tileable sRGB image. Luminance drives relief and RGB multiplies the model tint. Ice and rough cliffs use triplanar mapping to keep detail on steep faces. Snow projects onto the XZ plane. Each material accepts `tileSize` in metres and a `relief` multiplier, e.g. `rendering.cliff = { tileSize: 8, relief: 1 }`. Default tile sizes are 4 m for snow, 6 m for ice and 8 m for cliffs. Relief defaults to 1. |
+| `tintedGlass` | Use single panes with a uniform material ID per triangle. HDR blends reflected light and the view through the tint. `rendering.glassOpacity` defaults to 0.45. Basic mode keeps the opaque tint. |
+
+- For a long route, call `scene.setShadowCenter(x, y, z)` before drawing. The HDR shadow camera follows the point on a stable texel grid. Shadows fade near the map edges. This leaves the sky and environment probe cached.
+- Set `rendering.basicSky: true` to run a procedural `world.sky` in basic mode without a panorama. The shader receives `time`, `sun`, `skyTint` and `solar` (an alias of `sun` in basic mode). If the atmosphere fails to compile, the viewer uses `lighting.background`.
+- With `world.textures.sky` and a custom `world.sky`, the engine declares `uniform sampler2D panorama` for the sRGB image. The U axis repeats and V clamps. Sample it in `atmosphere(dir)`. Both modes support `PI`, `noise(vec2)` and `skyRadiance(dir)`. Basic mode uses a sky gradient behind the panorama.
+- Set `rendering.motionBlur` or update `scene.uniforms.motionBlur.value` with a shutter fraction from 0 to 1. HDR uses camera motion between frames and exempts movable geometry. Call `scene.reset()` on camera cuts. Still renders skip the effect.
+
+### Aim a spotlight
+
+In HDR mode, add `spot` to any entry in `rendering.lighting.fixtures.lights`. The entry index matches `lighting.lamps`. Set a nonzero `lighting.lampColor` and use the fixture's linear `color` for its individual tint.
+
+```js
+const headlight = {
+  color: [680, 600, 480],
+  spot: { direction: [0, -0.045, -1], inner: 6, outer: 17, range: [20, 40] },
+}
+```
+
+The inner and outer values are half-angles in degrees, with full intensity inside the inner cone and a smooth fade out to the outer edge. The optional range gives the fade start and end in metres. Omitting it uses the shared `lighting.lampRange` in squared metres. A spotlight overrides the downward `cone` setting on that fixture.
+
+Point the direction away from the lamp. Update the world position and unit direction before each render. A rigid transform can move both with the vehicle.
+
+```js
+if (scene.mode === 'hdr') {
+  scene.uniforms.lamps.value[i].set(0.6, 0.5, -2.3).applyMatrix4(pose)
+  scene.uniforms.fixtureDirection.value[i].set(0, -0.045, -1).transformDirection(pose)
+}
 ```
 
 ### Daylight, weather and circuits

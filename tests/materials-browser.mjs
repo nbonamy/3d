@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict'
+import { createServer } from 'vite'
+import { launch } from './browser.mjs'
+
+const server = await createServer({ configFile: false, server: { host: '127.0.0.1', port: 0 } })
+await server.listen()
+const { browser, page, errors } = await launch(480, 320)
+try {
+  await page.route('**/fixture.html', (r) =>
+    r.fulfill({ contentType: 'text/html', body: '<canvas></canvas>' }),
+  )
+  await page.goto(server.resolvedUrls.local[0] + 'fixture.html')
+  const { layers, gallery: results } = await page.evaluate(async () => {
+    const { createEngine, createModelBuilder } = await import('/engine/index.js')
+    const print = document.createElement('canvas')
+    print.width = print.height = 32
+    const ctx = print.getContext('2d')
+    ctx.fillStyle = 'red'
+    ctx.fillRect(0, 0, 32, 16)
+    ctx.fillStyle = 'blue'
+    ctx.fillRect(0, 16, 32, 16)
+    const artwork = print.toDataURL()
+    async function gallery(mode, reflection) {
+      const engine = createEngine(document.createElement('canvas'), { mode })
+      // Two prints share a texture. Use IDs that would otherwise select stock emitters.
+      const scene = await engine.load({
+        build() {
+          const b = createModelBuilder(64)
+          b.box(-1, 1, 0, 1.3, 1.8, 0.1, [1, 1, 1, 4])
+          b.box(1, 1, 0, 1.3, 1.8, 0.1, [1, 1, 1, 5])
+          b.box(0, -0.05, 0, 12, 0.1, 12, [0.05, 0.05, 0.05, 12])
+          return b.finish()
+        },
+        aperture: 0,
+        lighting: { sunlight: [0, 0, 0], skyTint: [1, 1, 1], ambient: 0.8 },
+        environment: { resolution: 32, center: [0, 4, 0], far: 1 },
+        textures: { 'art-print': artwork, unused: 'does-not-exist.png' },
+        rendering: {
+          shadow: { size: 128 },
+          volumetrics: false,
+          temporal: false,
+          materials: {
+            surfaces: [
+              { id: 4, texture: 'art-print', projection: 'uv' },
+              { id: 5, texture: 'art-print', projection: 'triplanar', tileSize: 2, relief: 0.002 },
+              { id: 12, roughness: 0.08, reflection },
+            ],
+          },
+          reflections: { ripple: 0, distance: 10 },
+        },
+      })
+      const { renderer, camera } = scene
+      camera.position.set(0, 1.5, 5)
+      camera.lookAt(0, 0.5, 0)
+      scene.resize(480, 320)
+      scene.render(1)
+      const gl = renderer.getContext()
+      const pixels = new Uint8Array(480 * 320 * 4)
+      gl.readPixels(0, 0, 480, 320, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+      const panels = [
+        [0, 0],
+        [0, 0],
+      ]
+      let reflected = 0
+      for (let i = 0; i < pixels.length; i += 4) {
+        const x = (i / 4) % 480,
+          y = Math.floor(i / 1920)
+        const delta = pixels[i] - pixels[i + 2]
+        if (Math.abs(delta) < 60) continue
+        if (y > 140) panels[+(x > 240)][+(delta > 0)]++
+        if (y < 90) reflected++
+      }
+      const result = { mode: scene.mode, panels, reflected, error: gl.getError() }
+      engine.dispose()
+      return result
+    }
+    async function layered(mode) {
+      const engine = createEngine(document.createElement('canvas'), { mode })
+      const part = {}
+      const pixels = []
+      for (const mask of [null, 'black', 'red', 'lime', 'blue', 'detail']) {
+        const detail = mask === 'detail'
+        ctx.fillStyle = detail ? 'black' : (mask ?? 'black')
+        ctx.fillRect(0, 0, 32, 32)
+        const scene = await engine.load({
+          build() {
+            const b = createModelBuilder(64)
+            b.box(4.75, 0, 8, 0.48, 0.6, 0.05, [0.45, 0.45, 0.45, 10])
+            b.movable(part, () => b.box(5.25, 0, 8, 0.48, 0.6, 0.05, [0.15, 0.18, 0.35, 11]))
+            return b.finish()
+          },
+          textures: { surfaceData: print.toDataURL() },
+          aperture: 0,
+          lighting: { sun: [0.4, 0.1, 0.9], sunlight: [0.55, 0.55, 0.55], ambient: 0.45 },
+          environment: { resolution: 32, center: [0, 0, 4], far: 1 },
+          rendering: {
+            shadow: { size: 128 },
+            volumetrics: false,
+            temporal: false,
+            materials: {
+              types: { wetAsphalt: 10, clearcoat: 11 },
+              layers: mask
+                ? [
+                    { id: 10, mask: 'surfaceData' },
+                    { id: 11, flakes: detail ? 0.4 : 0, beads: detail ? 0.6 : 0 },
+                  ]
+                : [],
+            },
+            asphalt: { tileSize: 2 },
+          },
+        })
+        scene.camera.position.set(5, 0, 9)
+        scene.resize(480, 320)
+        const gl = scene.renderer.getContext()
+        scene.render(1)
+        const img = new Uint8Array(480 * 320 * 4)
+        gl.readPixels(0, 0, 480, 320, gl.RGBA, gl.UNSIGNED_BYTE, img)
+        pixels.push(img)
+        if (scene.mode !== (mode === 'auto' ? 'hdr' : 'basic') || gl.getError())
+          throw Error('Layer rendering failed')
+        const { restPosition, position } = scene.model.geometry.attributes
+        if (!detail && restPosition) throw Error('Unexpected detail attribute')
+        if (detail) {
+          const i = position.count - 1
+          const x = restPosition.getX(i)
+          scene.model.updateTransform(part, scene.camera.matrix.clone().makeTranslation(3, 0, 0))
+          if (restPosition.getX(i) !== x || Math.abs(position.getX(i) - x - 3) > 0.001)
+            throw Error('Moving detail origin')
+        }
+      }
+      engine.dispose()
+      function diff(a, b, left) {
+        let total = 0
+        for (let x = left; x < left + 120; x++)
+          for (let y = 70; y < 250; y++) {
+            const i = (480 * y + x) * 4
+            total += Math.abs(pixels[a][i] - pixels[b][i])
+          }
+        return total
+      }
+      return {
+        neutral: diff(0, 1, 80),
+        detail: diff(1, 5, 280),
+        channels: [2, 3, 4].map((i) => diff(1, i, 80)),
+      }
+    }
+    const layers = [await layered('auto'), await layered('basic')]
+    return {
+      layers,
+      gallery: [await gallery('auto', 1), await gallery('auto', 0), await gallery('basic', 1)],
+    }
+  })
+  assert.deepEqual(errors, [])
+  for (const layer of layers) {
+    assert.equal(layer.neutral, 0)
+    assert.ok(layer.detail > 1000 && layer.channels.every((n) => n > 1000), JSON.stringify(layer))
+  }
+  assert.deepEqual(
+    results.map((r) => r.mode),
+    ['hdr', 'hdr', 'basic'],
+  )
+  for (const { panels, error } of results) {
+    assert.equal(error, 0)
+    assert.ok(
+      panels.flat().every((n) => n > 500),
+      JSON.stringify(results),
+    )
+  }
+  assert.ok(results[0].reflected > results[1].reflected + 500, JSON.stringify(results))
+  console.log(
+    '✓ gallery prints share a texture across UV and triplanar projections, with independent floor reflections',
+  )
+} finally {
+  await browser.close()
+  await server.close()
+}

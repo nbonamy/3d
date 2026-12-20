@@ -1,11 +1,13 @@
 export const inputs = /* glsl */ `
 in vec3 P,N,localP,localN;
 in vec2 coord;
-in vec4 mat;
+in vec3 mat;
+flat in float materialCode;
 uniform sampler2D contacts;
 uniform vec4 contactUV;
 uniform vec3 sun,skyTint,core;
-uniform float exposure,lampsOn;
+uniform float exposure,lampsOn,hazeDensity;
+uniform vec3 haze;
 out vec4 color;
 `
 
@@ -13,13 +15,22 @@ export default /* glsl */ `
 void main(){
     if(isOverview()&&!visibleThroughFloor(P))discard;
     vec3 n=normalize(N)*(gl_FrontFacing?1.:-1.);
-    float kind=materialOf(mat.w);
+    float kind=materialOf(materialCode);
     vec3 albedo=mat.rgb,f0=vec3(.04);
     float rough=.78;
 #ifdef FINISHES
     vec3 axis=abs(normalize(localN));
     vec2 uv=axis.y>.65?localP.xz:axis.z>axis.x?localP.xy:localP.zy;
-    if(!sceneryPart(sectionOf(mat.w)))finishMaterial(uv,kind,n,albedo,f0,rough);
+    float reflection=0.;
+    bool coated=false;
+    if(!sceneryPart(sectionOf(materialCode)))finishMaterial(uv,kind,n,albedo,f0,rough,reflection,coated);
+#endif
+#ifdef HAS_CUTOUT
+    if(kind==MAT_CUTOUT){
+        vec4 texel=texture(cutoutMap,coord);
+        if(texel.a<.45)discard;
+        albedo=mat.rgb*texel.rgb;
+    }
 #endif
     float diffuse=max(0.,dot(n,sun));
     float up=.5+.5*n.y;
@@ -29,10 +40,12 @@ void main(){
     vec3 room=vec3(.09)+lampsOn*vec3(1.,.79,.56)*(.16+.48*direct);
     vec3 eye=normalize(cameraPosition-P);
     float gloss=pow(max(0.,dot(n,normalize(sun+eye))),mix(84.,6.,rough));
-    vec3 rgb=albedo*(room+sky)*contactVisibility(P,normalize(N));
+    vec3 rgb=albedo*(room+sky)*mix(1.,up,hemisphere)*contactVisibility(P,normalize(N));
     rgb+=f0*(1.-rough)*(.22+gloss)*skyTint;
     if(kind==MAT_LUMINAIRE)rgb+=lampsOn*litEmission(P);
     if(kind==MAT_SHADE)rgb+=lampsOn*vec3(.60,.38,.20);
+    if(kind==MAT_LED)rgb=mat.rgb*ledIntensity;
+    rgb=mix(haze,rgb,exp(-hazeDensity*distance(cameraPosition,P)));
     rgb*=exposure;
     color=linearToOutputTexel(vec4(rgb/(1.+.36*rgb),1.));
 }

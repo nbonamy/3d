@@ -4,10 +4,20 @@ void main(){
     if(pass==2 && distance(P,environmentCenter)<environmentExclusion)discard;
     vec3 n=normalize(N)*(gl_FrontFacing?1.:-1.);
     vec3 v=normalize(cameraPosition-P);
-    float kind=materialOf(mat.w);
+    float kind=materialOf(materialCode);
     if(pass==0&&isOverview()&&!visibleThroughFloor(P))discard;
+#ifdef HAS_CUTOUT
+    if(kind==MAT_CUTOUT){
+        vec4 texel=texture(cutoutMap,coord);
+        if(texel.a<.45)discard;
+        vec3 ambient=indirectLight(P+n*.29,atlasUV)*mix(1.,.5+.5*n.y,hemisphere);
+        float light=visible(P,n)*(.24+.62*abs(dot(n,sun)));
+        color=vec4(mat.rgb*texel.rgb*(ambient+sunlight*light),1.);
+        return;
+    }
+#endif
 #ifdef SCENERY
-    if(sceneryPart(sectionOf(mat.w))){
+    if(sceneryPart(sectionOf(materialCode))){
         color=vec4(sceneryLight(n,v,kind),1.);
         return;
     }
@@ -110,13 +120,16 @@ void main(){
         n=bump(n,grain*.00026+brass.g*.00044);
     }
 #ifdef FINISHES
-    finishMaterial(uv,kind,n,diffuse,f0,rough);
+    float reflection=0.;
+    finishMaterial(uv,kind,n,diffuse,f0,rough,reflection,enamel);
     if(kind==MAT_STEEL)isMetal=1.;
+    if(reflection>0.)wet=reflection;
 #endif
 #ifdef WEATHER
     weatherSurface(n,diffuse,f0,rough);
 #endif
     vec3 gi=indirectLight(P+n*.29,atlasUV);
+    gi*=mix(1.,.5+.5*n.y,hemisphere);
     gi+=(irradianceFill(P,n,pass==0&&isOverview())+roomGlow(P))*fillVisibility(P)+spillLight(P,n);
     float contact=contactVisibility(P,normalize(N));
     vec3 c=diffuse*gi*contact;
@@ -127,6 +140,13 @@ void main(){
         vec3 env=textureLod(radiance,ray,rough*6.5).rgb;
 #ifdef FINISHES
         if(kind==MAT_STEEL)env=brushedReflection(ray,rough,gi);
+#ifdef SCATTER_HIGHLIGHTS
+        if(reflection>0.){
+            // The probe includes the world's custom cloud layers and skyline.
+            float pool=1.-smoothstep(.08,.47,rough);
+            env=textureLod(radiance,ray,rough*rough*13.).rgb*mix(.32,1.65,pool);
+        }
+#endif
 #endif
 #ifdef HAS_WATER
         if(pass==0 && isMetal<.5 && N.y>.995 && P.y<.25){
@@ -143,6 +163,17 @@ void main(){
     c=outdoorLight(c,v,n,rough);
 #endif
     if(pass==1)c=mix(c,vec3(.085,.16,.2),1.-exp(-.008*distance(P,cameraPosition)));
-    color=vec4(c,1.);
+    color=vec4(c,atlasUV.y< -1.5 ? 2. : 1.);
+#ifdef FINISHES
+    if(reflection>0.){
+        color.rgb*=contact;
+        // A negative alpha tags reflective pixels for the depth-based reflection pass.
+#ifdef SCATTER_HIGHLIGHTS
+        color.a=-mix(.11,.83,1.-smoothstep(.065,.5,rough))*reflection*contact;
+#else
+        color.a=-mix(.78,.28,smoothstep(.085,.37,rough))*reflection*contact;
+#endif
+    }
+#endif
 }
 `

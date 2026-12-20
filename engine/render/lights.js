@@ -101,6 +101,10 @@ export function lightingCode(
  }`
   const direct = `
  #if LAMP_COUNT > 0
+ #ifdef SPOTLIGHTS
+ uniform vec3 fixtureDirection[LAMP_COUNT];
+ uniform vec4 fixtureSpot[LAMP_COUNT]; // outer/inner cosines and squared fade distances
+ #endif
  uniform vec4 fixtureColor[LAMP_COUNT]; // linear tint and cone strength
  uniform vec3 fixtureGroup[LAMP_COUNT]; // circuit, room and vertical band, -1 for all
  #endif
@@ -113,7 +117,12 @@ export function lightingCode(
    for(int i=0;i<LAMP_COUNT;i++){
       vec3 pos=lamps[i],d=pos-p;
       float r2=dot(d,d);
-      if(r2>lampRange.y)continue;
+      vec2 reach=lampRange;
+ #ifdef SPOTLIGHTS
+      vec4 spot=fixtureSpot[i];
+      if(spot.w>0.)reach=spot.zw;
+ #endif
+      if(r2>reach.y || r2<1.e-10)continue;
       vec3 group=fixtureGroup[i];
       if(group.y>=0.&&int(group.y)!=room)continue;
       float weight=stratum(int(group.z),p);
@@ -132,7 +141,14 @@ export function lightingCode(
       )}
       vec4 tint=fixtureColor[i];
       float cone=mix(1.,smoothstep(-.04,.65,d.y*inversesqrt(.001+r2)),tint.w);
-      float falloff=(1.-smoothstep(lampRange.x,lampRange.y,r2))/(r2+${f(fixtures?.bias ?? 0.08)});
+ #ifdef SPOTLIGHTS
+      if(spot.y>=0.){
+         float alignment=dot(-d*inversesqrt(r2),fixtureDirection[i]);
+         if(alignment<=spot.x)continue;
+         cone=smoothstep(spot.x,spot.y,alignment);
+      }
+ #endif
+      float falloff=(1.-smoothstep(reach.x,reach.y,r2))/(r2+${f(fixtures?.bias ?? 0.08)});
       c+=lampColor*tint.rgb*falloff*cone*weight*brdf(n,v,normalize(d),albedo,f0,max(rough,${f(fixtures?.roughness ?? 0.48)}));
    }
  #endif

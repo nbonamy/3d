@@ -1,3 +1,4 @@
+import { terrainNames } from '../materials/terrain.js'
 import { scalar as f, vector as v, inside, lines, indexOf } from './regions.js'
 
 const finishes = [
@@ -27,6 +28,11 @@ const finishes = [
   'lattice',
   'shade',
   'steel',
+  'tintedGlass',
+  ...terrainNames,
+  'clearcoat',
+  'led',
+  'cutout',
 ]
 
 // Bind a palette to a model's local material IDs. Unbound finishes cannot
@@ -41,7 +47,10 @@ function bindPalette(names, types, prefix) {
   return Object.fromEntries(names.map((key, i) => [prefix + key.toUpperCase(), f(types[key] ?? -1 - i)]))
 }
 
-export const materialDefines = (types = {}) => bindPalette(finishes, types, 'MAT_')
+export const materialDefines = (types = {}) => ({
+  ...bindPalette(finishes, types, 'MAT_'),
+  HAS_CUTOUT: types.cutout != null,
+})
 const scenery = ['evergreen', 'deciduous', 'timber', 'paving', 'brick', 'glass', 'litGlass', 'tower']
 export const sceneryDefines = (types = {}) => bindPalette(scenery, types, 'SCENERY_')
 
@@ -55,7 +64,7 @@ function substrate(types = {}) {
 }
 
 // Both renderers use the same material patterns and contact shadows.
-export function finishRules({ materials = {}, contacts } = {}) {
+export function finishRules({ materials = {}, contacts, groundShadow } = {}) {
   const { tiles = {}, deckPitch = 0.15, recesses, occluders, emission } = materials
   const waterline = lines(
     tiles.patterns,
@@ -75,6 +84,18 @@ export function finishRules({ materials = {}, contacts } = {}) {
     return mat.rgb;
  }`,
     visibility: `
+ uniform float ledIntensity,hemisphere;
+ #ifdef HAS_CUTOUT
+ uniform sampler2D cutoutMap;
+ #endif
+ uniform mat4 groundTransform;
+ float groundVisibility(vec3 p){
+   ${groundShadow ? `
+   vec3 q=transpose(mat3(groundTransform))*(p-groundTransform[3].xyz);
+   vec2 d=abs(q.xz)*2./${v(groundShadow.size, 2)};
+   float footprint=1.-smoothstep(.48,1.22,length(max(d-.4,0.))+.4);
+   return 1.-${f(groundShadow.opacity ?? 0.8)}*footprint*(1.-smoothstep(.04,.26,abs(q.y)));` : 'return 1.;'}
+ }
  float contactVisibility(vec3 p,vec3 n){
    if(n.y<.65)return 1.;
    float visibility=1.;
@@ -100,13 +121,13 @@ export function finishRules({ materials = {}, contacts } = {}) {
        tolerance = 0.01,
        material,
      }) => `
-    if(${material == null ? 'true' : 'materialOf(mat.w)==' + f(material)}&&abs(p.y-(${f(center[1])}))<${f(tolerance)}){
+    if(${material == null ? 'true' : 'materialOf(materialCode)==' + f(material)}&&abs(p.y-(${f(center[1])}))<${f(tolerance)}){
        vec2 offset=p.xz-${v([center[0], center[2]], 2)};
        float edge=${ellipse ? `length(offset/${v(radii, 2)})-1.` : `square(offset,${v(radii, 2)})-${f(radius)}`};
        visibility-=${f(opacity)}*exp(-${f(decay)}*max(edge,0.))+${f(core)}*exp(-edge);
     }`,
    )}
-    return max(0.,visibility);
+    return max(0.,visibility)*groundVisibility(p);
  }
  float recessDepth(vec3 p){
    ${lines(recesses, ({ bounds, center, depth }) => `if(${inside('p', bounds)})return clamp((${f(center[1])}-p.y)/${f(depth)},0.,1.);`)}
@@ -122,6 +143,7 @@ export function surfaceCode(options = {}, circuitCount) {
   const { palette, visibility } = finishRules(options)
   return `
  float baseMaterial(float id){
+    ${lines(materials.surfaces, ({ id }) => `if(id==${f(id)})return 8.;`)}
     ${substrate(materials.types)}
     return id;
  }${palette}

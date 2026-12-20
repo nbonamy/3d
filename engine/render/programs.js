@@ -10,7 +10,6 @@ import vertex from '../shaders/stone.vert.js'
 import mesh from '../shaders/mesh.glsl.js'
 import fragment from '../shaders/stone.frag.js'
 import textile from '../shaders/textile.glsl.js'
-import finishes from '../shaders/finishes.glsl.js'
 import glazing from '../shaders/glazing.glsl.js'
 import emission from '../shaders/emission.glsl.js'
 import scenery from '../shaders/scenery.glsl.js'
@@ -40,6 +39,41 @@ vec3 indirectLight(vec3 p,vec2 uv){
   return uv.x<0.?decodeGI(probe(p)):decodeGI(texture(lightmap,uv));
 }`
 
+// Match the lamp indices even in mixed arrays. A negative inner cosine
+// selects the original omnidirectional or downward fixture.
+function spotlights(lights) {
+  const directions = [],
+    limits = []
+  const cosine = (degrees) => Math.cos((degrees * Math.PI) / 180)
+  for (const { spot } of lights) {
+    if (spot == null) {
+      directions.push(new T.Vector3())
+      limits.push(new T.Vector4(0, -1, 0, -1))
+      continue
+    }
+    const { direction = [0, 0, -1], inner = 8, outer = 22, range } = spot
+    const axis = direction?.isVector3 ? direction.clone() : new T.Vector3().fromArray(direction ?? [])
+    if (!Number.isFinite(axis.lengthSq()) || !axis.lengthSq())
+      throw RangeError('Spotlight direction must be a nonzero vector')
+    if (![inner, outer].every(Number.isFinite) || inner < 0 || outer <= inner || outer > 90)
+      throw RangeError('Spotlight angles require 0 <= inner < outer <= 90 degrees')
+    if (
+      range != null &&
+      (!Array.isArray(range) ||
+        range.length !== 2 ||
+        !range.every(Number.isFinite) ||
+        range[0] < 0 ||
+        range[0] >= range[1])
+    )
+      throw RangeError('Spotlight range must be two increasing distances in metres')
+    directions.push(axis.normalize())
+    limits.push(
+      new T.Vector4(cosine(outer), cosine(inner), range ? range[0] ** 2 : 0, range ? range[1] ** 2 : -1),
+    )
+  }
+  return { fixtureDirection: prop(directions), fixtureSpot: prop(limits) }
+}
+
 // Assemble each pass from explicit modules. The depth, reflection and main
 // passes share the same vertex transform, geometry and material bindings.
 export function programs(world, lamps, layers, contacts) {
@@ -57,11 +91,13 @@ export function programs(world, lamps, layers, contacts) {
   const common = (r.tintBounce ? '#define TINT_BOUNCE\n' : '') + base + '\n'
   const useWeather = !!r.weather?.particles
   const defines = {
+    ...world.surfaces.defines,
     LAMP_COUNT: lamps.length,
     CIRCUITS: circuitCount,
     LIGHT_BANKS: seasons.length + Math.ceil(circuitCount / 4),
     SUN_LAYERS: seasons.length,
   }
+  if (r.materials?.types?.tintedGlass != null) defines.HAS_TINTED_GLASS = 1
   if (world.water) defines.HAS_WATER = 1
   if (r.sections) defines.SECTION_TRANSFORM = 1
   if (r.sections?.scenery?.length) Object.assign(defines, { SCENERY: 1 }, sceneryDefines(r.scenery?.types))
@@ -69,12 +105,19 @@ export function programs(world, lamps, layers, contacts) {
   if (r.materials) Object.assign(defines, { FINISHES: 1 }, materialDefines(r.materials.types))
   const lights = r.lighting?.fixtures?.lights ?? lamps.map(() => ({}))
   if (lights.length !== lamps.length) throw RangeError('Fixture count must match the lamp positions')
+  if (lights.some(({ spot }) => spot != null)) defines.SPOTLIGHTS = 1
   const fixtureGroup = lights.map(({ room = -1, circuit = -1, band = -1 }) => {
     if (circuit !== -1) indexOf(circuit, circuitCount)
     return new T.Vector3(circuit, room, band)
   })
   const fixtureColor = lights.map(({ color = [1, 1, 1], cone = 0 }) => new T.Vector4(...color, cone))
   const uniforms = {
+    ...world.surfaces.uniforms,
+    motionBlur: prop(r.motionBlur ?? 0),
+    hemisphere: prop(r.hemisphere ?? 0),
+    cutoutMap: prop(world.cutoutMap),
+    groundTransform: prop(new T.Matrix4()),
+    ledIntensity: prop(1),
     conditions: prop(new T.Vector4()),
     dayLight: prop(1),
     weatherTime: prop(0),
@@ -90,6 +133,7 @@ export function programs(world, lamps, layers, contacts) {
     contacts: prop(contacts?.texture ?? null),
     contactUV: prop(contacts?.uv ?? new T.Vector4()),
     contactStrength: prop(r.lighting?.contactStrength ?? 1),
+    ...(defines.SPOTLIGHTS ? spotlights(lights) : {}),
     fixtureGroup: prop(fixtureGroup),
     fixtureColor: prop(fixtureColor),
     circuitPower: prop(new Float32Array(circuitCount).fill(1)),
@@ -111,7 +155,7 @@ export function programs(world, lamps, layers, contacts) {
     layers ? responses : simple,
     filters,
     details,
-    r.materials && finishes,
+    world.surfaces.shader,
     r.materials && emission,
     r.materials && glazing,
     r.weather && weather,
@@ -122,7 +166,21 @@ export function programs(world, lamps, layers, contacts) {
     common,
     uniforms,
     defines,
-    vertex: [water, r.sections ? parts.vertex : '', vertex].join('\n'),
+    depth: defines.HAS_CUTOUT
+      ? parts.shared +
+        `
+      flat in float materialCode;
+      in vec2 coord;
+      uniform sampler2D cutoutMap;
+      out vec4 frag;
+      void main(){
+        if(materialOf(materialCode)==MAT_CUTOUT && texture(cutoutMap,coord).a<.45)discard;
+        frag=vec4(1.);
+      }`
+      : 'out vec4 frag; void main(){frag=vec4(1.);}',
+    vertex: [water, r.sections ? parts.vertex : defines.HAS_TINTED_GLASS ? parts.shared : '', vertex].join(
+      '\n',
+    ),
     fragment: code.filter(Boolean).join('\n'),
     atmosphere: world.sky ?? shared + parts.shared + parts.sky,
     dustVertex:

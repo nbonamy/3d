@@ -1,6 +1,13 @@
-export default /* glsl */ `
-void finishMaterial(vec2 uv, float kind, inout vec3 n, inout vec3 diffuse, inout vec3 f0, inout float rough){
-    if(kind==MAT_TILE) {
+export default function finishes(cases) {
+  return /* glsl */ `
+void baseFinish(vec2 uv, float kind, inout vec3 n, inout vec3 diffuse, inout vec3 f0, inout float rough, inout float reflection, inout bool coated,float drainage){
+    ${cases}
+    if(kind==MAT_CLEARCOAT){
+        diffuse=mat.rgb;
+        f0=vec3(.075)+mat.rgb*.08;
+        rough=.145;
+        coated=true;
+    }else if(kind==MAT_TILE) {
         int pattern=tilePattern();
         bool mosaic=pattern==2;
         bool plank=pattern==1;
@@ -157,3 +164,4 @@ void finishMaterial(vec2 uv, float kind, inout vec3 n, inout vec3 diffuse, inout
     }
 }
 `
+}

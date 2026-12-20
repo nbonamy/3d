@@ -10,7 +10,7 @@ try {
     route.fulfill({ contentType: 'text/html', body: '<canvas></canvas>' }),
   )
   await page.goto(server.resolvedUrls.local[0] + 'fixture.html')
-  for (const cause of ['shader', 'no-hdr', 'restore', 'shader+restore', 'manual']) {
+  for (const cause of ['shader', 'no-hdr', 'restore', 'shader+restore', 'manual', 'manual-broken']) {
     const result = await page.evaluate(async (cause) => {
       const { createEngine, createModelBuilder } = await import('/engine/index.js')
       const canvas = document.createElement('canvas')
@@ -19,8 +19,9 @@ try {
         const get = gl.getExtension.bind(gl)
         gl.getExtension = (name) => (name === 'EXT_color_buffer_float' ? null : get(name))
       }
-      const engine = createEngine(canvas, { mode: cause === 'manual' ? 'basic' : 'auto' })
+      const engine = createEngine(canvas, { mode: cause.startsWith('manual') ? 'basic' : 'auto' })
       let builds = 0
+      const broken = cause.startsWith('shader') || cause === 'manual-broken'
       const world = {
         build() {
           builds++
@@ -30,11 +31,17 @@ try {
           return b.finish()
         },
         rendering: {
+          basicSky: true,
           shadow: { size: 128 },
           sections: { stride: 32, overview: { height: 1, levels: [{ hide: [2] }, { hide: [1] }] } },
         },
         // A genuine link failure during the first frame, after load() has resolved.
-        sky: cause.startsWith('shader') ? 'vec3 atmosphere(vec3 d){return unknownColor;}' : undefined,
+        sky: broken
+          ? 'vec3 atmosphere(vec3 d){return unknownColor;}'
+          : `vec3 atmosphere(vec3 d){
+               vec3 cloud = skyRadiance(d)*.05 + vec3(noise(d.xz*4.+time)*.02);
+               return cloud + (solar.x>0. ? vec3(0.,1.,0.) : vec3(1.,0.,0.));
+             }`,
       }
       const app = await engine.load(world)
       const { camera, model } = app
@@ -42,9 +49,9 @@ try {
       camera.position.set(0, 2, 2)
       camera.lookAt(0, 0, 0)
       app.setLevel(2)
-      function pixel() {
+      function pixel(x = 120, y = 80) {
         const p = new Uint8Array(4)
-        gl.readPixels(120, 80, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p)
+        gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p)
         return [...p]
       }
       app.render(1)
@@ -76,10 +83,13 @@ try {
         await new Promise(requestAnimationFrame)
       }
       const blue = pixel()
+      const sky = pixel(8, 150)
+      app.uniforms.sun.value.x = -1
       const same = camera === app.camera && model === app.model && builds === 1
       app.setLevel(1)
       app.render(2)
       const red = pixel()
+      const sunset = pixel(8, 150)
       const err = gl.getError()
       let x = 0
       const next = await engine.load({
@@ -112,13 +122,19 @@ try {
       const grain = Math.max(...samples) - Math.min(...samples)
       const mode = next.mode
       engine.dispose()
-      return { initial, mode, same, blue, red, err, shadow, lit, grain }
+      return { initial, mode, same, blue, red, err, shadow, lit, grain, broken, sky, sunset }
     }, cause)
     assert.equal(result.initial, cause === 'restore' ? 'hdr' : 'basic')
     assert.equal(result.mode, 'basic')
     assert.ok(result.same, 'preserve the live model and camera')
     assert.ok(result.blue[2] > result.blue[0] + 30, cause + ' level 2 ' + result.blue)
     assert.ok(result.red[0] > result.red[2] + 30, cause + ' level 1 ' + result.red)
+    if (result.broken) {
+      assert.deepEqual(result.sky, result.sunset, 'invalid sky falls back to the background')
+    } else {
+      assert.ok(result.sky[1] > result.sky[0] + 100, cause + ' procedural sky ' + result.sky)
+      assert.ok(result.sunset[0] > result.sunset[1] + 100, cause + ' solar tracks sun ' + result.sunset)
+    }
     assert.equal(result.err, 0)
     assert.ok(result.grain > 15, 'wood grain is visible in basic mode')
     assert.ok(result.lit > result.shadow + 30, 'contact shadows move with the model')

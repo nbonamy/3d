@@ -7,7 +7,8 @@ export const bump = /* glsl */ `vec3 bump(vec3 n,float height){
 
 export default /* glsl */ `
 in vec3 P,N,localP,localN;
-in vec4 mat;
+in vec3 mat;
+flat in float materialCode;
 in vec2 atlasUV,dimensions,coord;
 uniform sampler2D stoneMap, bronzeMap, lightmap;
 uniform samplerCube radiance;

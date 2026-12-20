@@ -1,5 +1,6 @@
 export default /* glsl */ `
 bool unlit(float kind,vec3 n){
+if(kind==MAT_LED){color=vec4(mat.rgb*ledIntensity,atlasUV.y< -1.5 ? 2. : 1.);return true;}
 if(kind==MAT_MIRROR&&pass==0&&seesMirror(P)){
     vec3 reflected=texture(planarImage,vec2(1.-coord.x,coord.y)).rgb;
     color=vec4(reflected*vec3(.889,.927,.916)+skyTint*.007,1.);

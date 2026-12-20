@@ -6,7 +6,7 @@ import { lightLayers, blendKeys } from '../engine/layers.js'
 import { createModelBuilder, createSunPath, daylight, createEngine, lightWeights } from '../engine/index.js'
 import { sceneOptions, ambientSample } from '../engine/world.js'
 import { programs } from '../engine/render/programs.js'
-import { Vector3 } from 'three'
+import { Matrix4, Vector3 } from 'three'
 import { materialDefines } from '../engine/render/surfaces.js'
 import { inside } from '../engine/render/regions.js'
 import { sections } from '../engine/render/sections.js'
@@ -129,6 +129,7 @@ test('batched models pack section codes and translate every segment of a movable
 })
 
 test('invalid surface IDs, regions and fixture bindings fail before GPU compilation', () => {
+  assert.throws(() => sceneOptions({ build() {}, rendering: { hemisphere: 1.1 } }), /hemisphere/i)
   assert.throws(() => materialDefines({ tile: 1, gloss: 1 }), /material/)
   assert.throws(() => materialDefines({ unsupported: 9 }), /material/)
   assert.throws(() => inside('p', { q: [0, 1] }), /spatial/)
@@ -175,4 +176,140 @@ test('lighting channel packing uses linear luminance and preserves the other thr
   channel(Buffer.from([255, 0, 0, 10]), out, 1)
   assert.deepEqual([...out], [4, Math.round(255 * Math.sqrt(0.2126)), 6, 7])
   assert.throws(() => channel(out, out, 1.5), /channel/)
+})
+
+test('rigid motion updates only the selected vertices and normals from the original pose', () => {
+  const b = createModelBuilder(64)
+  const part = {}
+  b.box(0, -1, 0, 10, 1, 10, [1, 1, 1, 8])
+  for (const x of [-1, 1]) b.movable(part, () => b.box(x, 0, 0, 1, 1, 1, [1, 0, 0, 8]))
+  const model = b.finish()
+  const g = model.geometry
+  const { position, normal } = g.attributes
+  const before = position.clone(),
+    normals = normal.clone()
+  g.computeBoundingSphere()
+  g.computeBoundingSphere = () => assert.fail('rescanned static geometry')
+  const m = new Matrix4().makeRotationZ(Math.PI / 2).setPosition(120, 2, 0)
+  model.updateTransform(part, m)
+  model.updateTransform(part, m)
+  for (let i = 0; i < position.count; i++) {
+    const p = new Vector3().fromBufferAttribute(before, i)
+    const n = new Vector3().fromBufferAttribute(normals, i)
+    if (i >= 24) {
+      p.applyMatrix4(m)
+      n.transformDirection(m)
+    }
+    assert.ok(p.distanceTo(new Vector3().fromBufferAttribute(position, i)) < 1e-5)
+    assert.ok(n.distanceTo(new Vector3().fromBufferAttribute(normal, i)) < 1e-5)
+    assert.ok(g.boundingSphere.containsPoint(p))
+  }
+  for (const attr of [position, normal]) assert.ok(attr.updateRanges.every((r) => r.start >= 72))
+  assert.throws(() => model.updateTransform({}, m), /unknown/i)
+})
+
+test('road and motion settings reject invalid units before allocating render targets', () => {
+  for (const rendering of [
+    { asphalt: { tileSize: 0 } },
+    { asphalt: { wetness: 2 } },
+    { asphalt: { relief: -1 } },
+    { motionBlur: NaN },
+    { motionBlur: -1 },
+  ])
+    assert.throws(() => sceneOptions({ build() {}, rendering }), RangeError)
+  assert.equal(materialDefines({ roadPaint: 29 }).MAT_ROADPAINT, '29.')
+})
+
+test('spotlight direction, cone limits and distance fade are independent per lamp', () => {
+  function prepare(spot) {
+    const lights = [{ cone: 1 }, { spot }]
+    return programs(sceneOptions({ build() {}, rendering: { lighting: { fixtures: { lights } } } }), [[], []])
+  }
+  const { uniforms } = prepare({ direction: [0, 0, -4], inner: 0, outer: 60, range: [8, 24] })
+  assert.deepEqual(uniforms.fixtureDirection.value[1].toArray(), [0, 0, -1])
+  const limits = uniforms.fixtureSpot.value[1]
+  assert.ok(Math.abs(limits.x - 0.5) < 1e-6)
+  assert.deepEqual([limits.y, limits.z, limits.w], [1, 64, 576])
+  assert.equal(uniforms.fixtureColor.value[0].w, 1)
+  for (const spot of [
+    { direction: [0, 0, 0] },
+    { direction: [1, NaN, 0] },
+    { inner: 15, outer: 15 },
+    { inner: -1 },
+    { outer: 100 },
+    { range: [5, 2] },
+    { range: [1, Infinity] },
+  ])
+    assert.throws(() => prepare(spot), /spot/i)
+})
+
+test('reflection trace limits and ripple scale require finite physical values', () => {
+  const withSettings = (reflections) => sceneOptions({ build() {}, rendering: { reflections } })
+  for (const settings of [{ distance: 0 }, { distance: Infinity }, { ripple: -1 }, { ripple: NaN }])
+    assert.throws(() => withSettings(settings), /reflection/i)
+  for (const settings of [false, true, { distance: 45, ripple: 0 }]) withSettings(settings)
+})
+
+test('cliff relief and forward haze have independent settings', () => {
+  for (const rendering of [
+    { cliff: { tileSize: 0 } },
+    { cliff: { relief: -1 } },
+    { haze: { sunGlow: Infinity } },
+    { haze: { sunGlow: -0.5 } },
+  ])
+    assert.throws(() => sceneOptions({ build() {}, rendering }), RangeError)
+  const world = sceneOptions({ build() {}, rendering: { materials: { types: { cliff: 31 } } } })
+  const { uniforms, defines } = programs(world, [])
+  assert.equal(defines.MAT_CLIFF, '31.')
+  assert.equal(defines.CLIFF_MAP, undefined)
+  assert.deepEqual(uniforms.cliffParams.value.toArray().slice(0, 2), [8, 1])
+})
+
+test('surface bindings use local IDs, share texture slots, and skip unused presets', () => {
+  const materials = {
+    surfaces: [
+      { id: 4, texture: 'linen-swatch', projection: 'triplanar', relief: 0.002 },
+      { id: 7, texture: 'linen-swatch', projection: 'uv', roughness: 0.2 },
+    ],
+  }
+  const world = sceneOptions({ build() {}, rendering: { materials } })
+  const { fragment, uniforms } = programs(world, [])
+  assert.doesNotMatch(fragment, /linen-swatch|cliffSurface|frozenSurface|roadSurface/)
+  assert.match(fragment, /triplanar\(/)
+  assert.equal(world.surfaces.maps.length, 1)
+  assert.equal(world.surfaces.reflections, false)
+  assert.equal(uniforms.iceParams, undefined)
+  const plain = programs(sceneOptions({ build() {}, rendering: { materials: { types: { paint: 2 } } } }), [])
+  assert.doesNotMatch(plain.fragment, /triplanar\(|cliffSurface|frozenSurface|roadSurface/)
+})
+
+test('custom surfaces reject duplicate bindings, unsafe projections and invalid physical values', () => {
+  const load = (...surfaces) =>
+    sceneOptions({ build() {}, rendering: { materials: { types: { gloss: 6 }, surfaces } } })
+  for (const settings of [
+    { id: 6 },
+    { id: -1 },
+    { id: 0.5 },
+    { projection: 'bad' },
+    { tileSize: 0 },
+    { relief: -1 },
+    { roughness: NaN },
+    { roughness: 1.1 },
+    { reflection: -1 },
+    { texture: 2 },
+  ])
+    assert.throws(() => load({ id: 9, ...settings }), /surface/i)
+  assert.throws(() => load({ id: 5 }, { id: 5 }), /surface/i)
+})
+
+test('surface layers bind linear UV masks and only allocate object detail for active layers', () => {
+  const plan = (layers) => sceneOptions({ build() {}, rendering: { materials: { layers } } }).surfaces
+  const masked = plan([{ id: 14, mask: 'patina' }])
+  assert.equal(masked.maps[0].srgb, false)
+  assert.equal(masked.maps[0].key, 'patina')
+  assert.ok(!masked.defines.OBJECT_DETAIL)
+  assert.ok(plan([{ id: 7, beads: 0.35, flakes: 1 }]).defines.OBJECT_DETAIL)
+  for (const layer of [{ id: 1, mask: 4 }, { id: 4, beads: 2 }, { id: 4, flakes: -1 }, { id: NaN }])
+    assert.throws(() => plan([layer]), /layer/i)
+  assert.throws(() => plan([{ id: 1 }, { id: 1 }]), /layer/i)
 })

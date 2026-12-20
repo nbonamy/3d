@@ -1,13 +1,27 @@
 export default /* glsl */ `
 in vec4 pigment,spin;
+#ifdef OBJECT_DETAIL
+in vec3 restPosition;
+out vec3 detailPosition;
+#endif
 uniform float time;
 uniform vec3 spinCenter;
 out vec3 localP,localN;
 in vec2 lm,edge;
 out vec3 P,N;
-out vec4 mat;
+out vec3 mat;
+flat out float materialCode;
 out vec2 atlasUV,dimensions,coord;
 void main(){
+#if defined(HAS_TINTED_GLASS) && !defined(GLASS_PASS)
+    if(materialOf(pigment.w)==MAT_TINTEDGLASS){
+        gl_Position=vec4(2.,2.,2.,1.);
+        return;
+    }
+#endif
+#ifdef OBJECT_DETAIL
+    detailPosition=restPosition;
+#endif
     localP=position;
     localN=normal;
     P=position;
@@ -22,7 +36,8 @@ void main(){
 #ifdef HAS_WATER
     if(pigment.w>5.5&&pigment.w<6.5&&position.y<.06)P.y+=surface(P.xz);
 #endif
-    mat=pigment;
+    mat=pigment.rgb;
+    materialCode=pigment.w;
     atlasUV=lm;
     dimensions=edge;
     coord=uv;

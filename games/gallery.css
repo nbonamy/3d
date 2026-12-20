@@ -1,0 +1,148 @@
+@import '@fontsource/barlow-condensed/latin-800-italic.css';
+
+:root {
+  color-scheme: dark;
+  color: #fff;
+  background: #101829;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+body {
+  margin: 0;
+}
+main {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-height: 100vh;
+  min-height: 100dvh;
+  --seam: min(4vw, 6vh);
+  --pad: 3.8vw;
+}
+a {
+  isolation: isolate;
+  position: relative;
+  display: grid;
+  align-items: end;
+  overflow: hidden;
+  color: inherit;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.rainline {
+  --accent: #deff3d;
+  background: #16223a;
+}
+.alpenglow {
+  --accent: #ff622e;
+  background: #4a6786;
+}
+img,
+a::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+img {
+  z-index: -2;
+  object-fit: cover;
+  object-position: 50% 62%;
+  transition: transform 1.15s var(--ease);
+}
+a::after {
+  content: '';
+  z-index: -1;
+  background: linear-gradient(0deg, rgb(3 9 21 / 91%), rgb(3 9 21 / 54%) 16%, transparent 36%);
+}
+.caption {
+  display: flex;
+  align-items: center;
+  gap: 0.16em;
+  padding: 1em var(--pad) max(6.6vh, env(safe-area-inset-bottom));
+  font:
+    italic 800 min(5.85vw, 10.5vh, 6rem)/1 'Barlow Condensed',
+    sans-serif;
+  text-transform: uppercase;
+  letter-spacing: -0.02em;
+}
+.mark {
+  height: 0.63em;
+  fill: var(--accent);
+}
+.play {
+  width: max(0.68em, 2.4rem);
+  margin-left: auto;
+  fill: currentColor;
+  transition:
+    transform 0.48s var(--ease),
+    fill 0.3s;
+}
+.play circle {
+  stroke: currentColor;
+  stroke-width: 1.3;
+  fill: var(--accent);
+  fill-opacity: 0;
+  transition:
+    fill-opacity 0.3s,
+    stroke 0.3s;
+}
+a:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -6px;
+}
+a:is(:hover, :focus-visible, :active) .play {
+  fill: #101829;
+  transform: scale(1.09);
+}
+a:is(:hover, :focus-visible, :active) circle {
+  stroke: var(--accent);
+  fill-opacity: 1;
+}
+@media (hover: hover) {
+  a:hover img {
+    transform: scale(1.055);
+  }
+}
+@media (min-aspect-ratio: 1/1) {
+  .rainline {
+    margin-right: calc(-1 * var(--seam));
+    clip-path: polygon(0 0, 100% 0, calc(100% - 2 * var(--seam)) 100%, 0 100%);
+  }
+  .rainline .caption {
+    padding-right: calc(var(--pad) + 2 * var(--seam));
+  }
+  .alpenglow {
+    margin-left: calc(-1 * var(--seam));
+    clip-path: polygon(calc(2 * var(--seam) - 1px) 0, 100% 0, 100% 100%, 0 100%);
+  }
+  .alpenglow .caption {
+    padding-left: calc(var(--pad) + 0.25 * var(--seam));
+  }
+}
+@media (aspect-ratio < 1/1) {
+  main {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr 1fr;
+    --pad: max(6vw, env(safe-area-inset-left), env(safe-area-inset-right));
+  }
+  .caption {
+    font-size: min(12vw, 6.5vh, 5rem);
+    padding-bottom: max(3.2vh, env(safe-area-inset-bottom));
+  }
+  .rainline .caption {
+    padding-bottom: 3.2vh;
+  }
+  .play {
+    width: 0.8em;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  a img,
+  a .play,
+  a .play circle {
+    transition: none;
+  }
+  a:hover img,
+  a:is(:hover, :focus-visible, :active) .play {
+    transform: none;
+  }
+}

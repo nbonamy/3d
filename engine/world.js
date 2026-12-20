@@ -1,3 +1,4 @@
+import { surfacePlan } from './render/mapped.js'
 import { PerspectiveCamera, Vector3 } from 'three'
 
 export function sceneCamera({ fov = 43, near = 0.075, far = 85 } = {}) {
@@ -38,6 +39,19 @@ export function sceneOptions(world) {
     throw Error('Lighting responses require a base bake and a relight asset')
   const { near = 0.075, far = 85, fov = 43 } = world.rendering?.camera ?? {}
   if (!(near > 0 && far > near && fov > 0 && fov < 180)) throw RangeError('Invalid camera frustum')
+  const { glassOpacity = 0.45, motionBlur = 0 } = world.rendering ?? {}
+  if (!Number.isFinite(glassOpacity) || glassOpacity < 0 || glassOpacity > 1)
+    throw RangeError('Glass opacity must be in [0, 1]')
+  if (!Number.isFinite(motionBlur) || motionBlur < 0 || motionBlur > 1)
+    throw RangeError('Motion blur must be in [0, 1]')
+  const { distance = 23, ripple = 1 } = world.rendering?.reflections ?? {}
+  if (!Number.isFinite(distance) || distance <= 0 || !Number.isFinite(ripple) || ripple < 0)
+    throw RangeError('Invalid reflection distance or ripple scale')
+  const sunGlow = world.rendering?.haze?.sunGlow ?? 0
+  if (!Number.isFinite(sunGlow) || sunGlow < 0) throw RangeError('Invalid haze sun glow')
+  const hemisphere = world.rendering?.hemisphere ?? 0
+  if (!Number.isFinite(hemisphere) || hemisphere < 0 || hemisphere > 1)
+    throw RangeError('Hemisphere strength must be in [0, 1]')
   const r = lighting.shadowRadius
   if (!(r > 0)) throw RangeError('Expected positive shadow radius')
   const grid = baked
@@ -49,6 +63,7 @@ export function sceneOptions(world) {
       }
   return {
     ...world,
+    surfaces: surfacePlan(world.rendering),
     focus,
     lighting,
     environment,

@@ -15,6 +15,7 @@ precision highp sampler2DShadow;
 precision highp sampler3D;
 uniform sampler2DShadow shadowAtlas;
 uniform mat4 lightMatrix;
+uniform float shadowFade;
 uniform vec3 sun, sunlight, core, gridLo, gridHi;
 uniform sampler3D grid;
 uniform float bounce, time;
@@ -51,7 +52,9 @@ float visible(vec3 p,vec3 n){
         s+=texture(shadowAtlas,uv+vec3(v*radius*sqrt(float(i)+1.),0.));
         v=mat2(-.7374,.67549,-.67549,-.7374)*v;
     }
-    return s/9.;
+    vec3 edge=abs(uv*2.-1.);
+    float fade=smoothstep(.83,1.,max(max(edge.x,edge.y),edge.z));
+    return mix(s/9.,1.,fade*shadowFade);
 }
 
 uniform sampler2D skyMap;

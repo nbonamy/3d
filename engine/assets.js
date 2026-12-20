@@ -13,3 +13,30 @@ export async function readBuffer(url, compressed = false) {
   if (!compressed) return response.arrayBuffer()
   return new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
 }
+
+// Generated defaults are values. Each distinct promise represents one asset,
+// even if several material bindings share a cached texture.
+export async function resolveAssets(assets, onProgress) {
+  if (!onProgress) return Promise.all(assets)
+  const pending = new Set(assets.filter((asset) => asset instanceof Promise))
+  const total = pending.size
+  let completed = 0
+  async function report() {
+    onProgress?.({ completed, total })
+  }
+  try {
+    await Promise.all([
+      report(),
+      ...Array.from(pending, (asset) =>
+        asset.finally(() => {
+          completed++
+          return report()
+        }),
+      ),
+    ])
+  } finally {
+    // A failed request can leave other downloads in flight.
+    onProgress = undefined
+  }
+  return Promise.all(assets)
+}

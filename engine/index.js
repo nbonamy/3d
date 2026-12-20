@@ -2,7 +2,7 @@ import * as T from 'three'
 import { prepareScene } from './renderer.js'
 import { basicScene } from './render/basic.js'
 import { cloudVolume } from './sky.js'
-import { assetURL, readBuffer } from './assets.js'
+import { assetURL, readBuffer, resolveAssets } from './assets.js'
 import { lightLayers } from './layers.js'
 import { sceneOptions, ambientSample } from './world.js'
 
@@ -20,8 +20,8 @@ export { createContactMap } from './contacts.js'
 function textureLibrary() {
   const loader = new T.TextureLoader(),
     cache = new Map()
-  function acquire(url, neutral) {
-    const key = url ?? neutral
+  function acquire(url, neutral, srgb = false, panorama = false) {
+    const key = panorama ? `sky:${url}` : srgb ? `srgb:${url}` : (url ?? neutral)
     let entry = cache.get(key)
     if (!entry) {
       const ready = url
@@ -30,7 +30,9 @@ function textureLibrary() {
       entry = {
         count: 0,
         ready: ready.then((map) => {
-          map.wrapS = map.wrapT = T.RepeatWrapping
+          if (srgb) map.colorSpace = T.SRGBColorSpace
+          map.wrapS = T.RepeatWrapping
+          map.wrapT = panorama ? T.ClampToEdgeWrapping : T.RepeatWrapping
           map.anisotropy = 4
           map.needsUpdate = true
           return map
@@ -102,13 +104,12 @@ export function createEngine(
     // An idle viewer may never request another frame.
     active?.redraw()
   }
-  async function loadHDR(world, serial) {
-    const url = (path) =>
-      Object.hasOwn(embedded, path) ? embedded[path] : assetURL(path, world.assetBase ?? assetBase)
-    const maps = { ...textures, ...world.textures }
+  async function loadHDR(world, serial, url, maps, waitForAssets) {
     const stone = acquire(maps.stone && url(maps.stone), stoneNeutral)
     const bronze = acquire(maps.bronze && url(maps.bronze), metalNeutral)
-    let layers, scene, released = false
+    let layers,
+      scene,
+      released = false
     function release() {
       if (released) return
       released = true
@@ -119,13 +120,14 @@ export function createEngine(
     }
     try {
       const { irradiance, probes, relight } = world.assets
-      const [rock, metal, atlas, grid, extra] = await Promise.all([
-        stone.ready,
-        bronze.ready,
+      const [atlas, grid, extra] = await waitForAssets([
         irradiance ? readBuffer(url(irradiance), true) : ambientSample(world.lighting.ambient),
         probes ? readBuffer(url(probes)) : ambientSample(world.lighting.ambient),
         world.rendering?.responses ? readBuffer(url(relight), true) : null,
+        maps.stone && stone.ready,
+        maps.bronze && bronze.ready,
       ])
+      const [rock, metal] = await Promise.all([stone.ready, bronze.ready])
       if (renderer.getContext().isContextLost()) basic = true
       if (serial !== generation || basic) {
         release()
@@ -145,21 +147,76 @@ export function createEngine(
     }
     return { ...scene, mode: 'hdr', dispose: release }
   }
-  async function load(description) {
+  async function load(description, { onProgress } = {}) {
     if (disposed) throw Error('Engine disposed')
     const world = sceneOptions(description)
     const serial = ++generation
-    let scene = await (basic ? null : loadHDR(world, serial))
-    if (serial !== generation) {
-      scene?.dispose()
-      return null
+    const url = (path) =>
+      Object.hasOwn(embedded, path) ? embedded[path] : assetURL(path, world.assetBase ?? assetBase)
+    const maps = { ...textures, ...world.textures }
+    // Coverage and material maps stay alive across fallback and context restoration.
+    const refs = []
+    function releaseMaps() {
+      for (const ref of refs) ref.release()
+      refs.length = 0
     }
-    if (basic) {
-      scene?.dispose()
-      scene = basicScene(renderer, world)
+    let scene
+    try {
+      const types = world.rendering?.materials?.types ?? {}
+      if (types.cutout != null && !maps.cutout) throw Error('A cutout material requires textures.cutout')
+      const requests = [...world.surfaces.maps]
+      if (types.cutout != null) requests.push({ key: 'cutout', srgb: true })
+      if (world.rendering?.sprites && maps.sprite) requests.push({ key: 'sprite' })
+      if (world.sky && maps.sky) requests.push({ key: 'sky', srgb: true, panorama: true })
+      const bindings = []
+      for (const { key, uniform, mapDefine, srgb, panorama } of requests) {
+        if (!Object.hasOwn(maps, key) || !maps[key]) {
+          if (mapDefine) continue
+          throw Error('Missing surface texture: ' + key)
+        }
+        const ref = acquire(url(maps[key]), null, srgb, panorama)
+        refs.push(ref)
+        bindings.push({ uniform, mapDefine, key })
+      }
+      async function waitForAssets(hdr = []) {
+        const assets = [...refs.map((ref) => ref.ready), ...hdr]
+        const values = await resolveAssets(
+          assets,
+          onProgress &&
+            ((event) => {
+              if (serial === generation) onProgress(event)
+            }),
+        )
+        for (const [i, { uniform, mapDefine, key }] of bindings.entries()) {
+          const value = values[i]
+          if (uniform) {
+            world.surfaces.uniforms[uniform] = { value }
+            if (mapDefine) world.surfaces.defines[mapDefine] = 1
+          } else world[key + 'Map'] = value
+        }
+        return values.slice(bindings.length)
+      }
+      if (basic) await waitForAssets()
+      else scene = await loadHDR(world, serial, url, maps, waitForAssets)
+      if (serial !== generation) {
+        scene?.dispose()
+        releaseMaps()
+        return null
+      }
+      if (basic) {
+        scene?.dispose()
+        scene = basicScene(renderer, world)
+      }
+    } catch (error) {
+      releaseMaps()
+      throw error
     }
     let lastTime = 0
-    const view = { ...scene, render }
+    function disposeView() {
+      scene.dispose()
+      releaseMaps()
+    }
+    const view = { ...scene, render, dispose: disposeView }
     function simplify(error) {
       basic = true
       scene.dispose()
@@ -174,25 +231,32 @@ export function createEngine(
         renderer = createRenderer()
       }
       scene = basicScene(renderer, world, scene)
-      Object.assign(view, scene, { render })
+      Object.assign(view, scene, { render, dispose: disposeView })
     }
     function render(time, still) {
       lastTime = time
       const gl = renderer.getContext()
       if (gl.isContextLost()) return
-      try {
-        scene.render(time, still)
-      } catch (error) {
-        if (gl.isContextLost()) return
-        if (!(error instanceof ShaderError) || scene.mode === 'basic') throw error
-        simplify(error)
-        scene.render(time)
+      // A custom atmosphere can itself be the shader that failed. Retry
+      // HDR in basic mode, then drop the optional sky once before giving up.
+      for (;;) {
+        try {
+          return scene.render(time, still)
+        } catch (error) {
+          if (gl.isContextLost()) return
+          if (!(error instanceof ShaderError)) throw error
+          if (scene.mode === 'basic') {
+            if (!world.sky || !(world.skyMap || world.rendering?.basicSky)) throw error
+            world.sky = undefined
+          }
+          simplify(error)
+        }
       }
     }
     active?.dispose()
     active = {
       simplify,
-      dispose: () => scene.dispose(),
+      dispose: disposeView,
       redraw: () => render(lastTime),
     }
     return view

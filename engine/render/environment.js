@@ -59,7 +59,7 @@ export function environment(rendering, camera, u, relight) {
         : 0
       const adaptation = 1 + outdoor * (night * (1 - look.day) + day * look.day)
       u.exposure.value = look.exposure * (overview ? overviewScale : adaptation)
-      u.shafts.value = overview && exposure.overviewShafts === false ? 0 : 1
+      u.shafts.value = rendering.volumetrics === false || (overview && exposure.overviewShafts === false) ? 0 : 1
       u.steps.value = overview ? overviewSteps : steps
     }
     const animated = !reducedMotion && visibleWeather()
