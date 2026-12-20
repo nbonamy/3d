@@ -1,6 +1,6 @@
 export default function finishes(cases) {
   return /* glsl */ `
-void baseFinish(vec2 uv, float kind, inout vec3 n, inout vec3 diffuse, inout vec3 f0, inout float rough, inout float reflection, inout bool coated,float drainage){
+void baseFinish(vec2 uv, float kind, inout vec3 n, inout vec3 diffuse, inout vec3 f0, inout float rough, inout float reflection, inout bool coated,float drainage,inout vec3 emitted){
     ${cases}
     if(kind==MAT_CLEARCOAT){
         diffuse=mat.rgb;

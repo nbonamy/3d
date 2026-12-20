@@ -112,6 +112,7 @@ export function basicScene(renderer, world, previous) {
       palette,
       visibility,
       ...(rendering.materials ? [bump, world.surfaces.shader] : []),
+      world.surfaces.custom,
       fragment,
     ].join('\n'),
     uniforms,
@@ -149,6 +150,7 @@ export function basicScene(renderer, world, previous) {
       renderer.render(scene, camera)
     },
     setShadowCenter() {},
+    setTemporal() {},
     reset() {},
     relight() {},
     moved() {

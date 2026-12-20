@@ -10,7 +10,15 @@ try {
     route.fulfill({ contentType: 'text/html', body: '<canvas></canvas>' }),
   )
   await page.goto(server.resolvedUrls.local[0] + 'fixture.html')
-  for (const cause of ['shader', 'no-hdr', 'restore', 'shader+restore', 'manual', 'manual-broken']) {
+  for (const cause of [
+    'shader',
+    'no-hdr',
+    'restore',
+    'shader+restore',
+    'manual',
+    'manual-broken',
+    'surface',
+  ]) {
     const result = await page.evaluate(async (cause) => {
       const { createEngine, createModelBuilder } = await import('/engine/index.js')
       const canvas = document.createElement('canvas')
@@ -32,6 +40,22 @@ try {
         },
         rendering: {
           basicSky: true,
+          materials:
+            cause.endsWith('restore') || cause === 'surface'
+              ? {
+                  shader: {
+                    uniforms: { uGreen: { value: 0.6 } },
+                    fragment:
+                      cause === 'surface'
+                        ? 'invalid surface'
+                        : `uniform float uGreen;
+                   bool shadeSurface(float id,vec3 p,vec3 n,vec3 v,vec3 a,vec2 uv,out vec3 rgb){
+                     rgb = vec3(a.r,uGreen,a.b);
+                     return true;
+                   }`,
+                  },
+                }
+              : undefined,
           shadow: { size: 128 },
           sections: { stride: 32, overview: { height: 1, levels: [{ hide: [2] }, { hide: [1] }] } },
         },
@@ -84,8 +108,11 @@ try {
       }
       const blue = pixel()
       const sky = pixel(8, 150)
+      app.setTemporal(false)
+      app.setTemporal(true)
       app.uniforms.sun.value.x = -1
       const same = camera === app.camera && model === app.model && builds === 1
+      if (cause.endsWith('restore')) app.uniforms.uGreen.value = 0
       app.setLevel(1)
       app.render(2)
       const red = pixel()
@@ -129,6 +156,7 @@ try {
     assert.ok(result.same, 'preserve the live model and camera')
     assert.ok(result.blue[2] > result.blue[0] + 30, cause + ' level 2 ' + result.blue)
     assert.ok(result.red[0] > result.red[2] + 30, cause + ' level 1 ' + result.red)
+    if (cause.endsWith('restore')) assert.ok(result.blue[1] > result.red[1] + 70, 'uniform survives fallback')
     if (result.broken) {
       assert.deepEqual(result.sky, result.sunset, 'invalid sky falls back to the background')
     } else {

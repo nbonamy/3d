@@ -77,7 +77,9 @@ export function createEngine(
     // Stop before it tries to draw with an invalid program.
     renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
       const log = [gl.getProgramInfoLog(program), gl.getShaderInfoLog(vertex), gl.getShaderInfoLog(fragment)]
-      throw new ShaderError(log.filter(Boolean).join('\n') || 'Shader link failed')
+      const error = new ShaderError(log.filter(Boolean).join('\n') || 'Shader link failed')
+      error.customSurface = gl.getShaderSource(fragment)?.includes('#define CUSTOM_SURFACE')
+      throw error
     }
     canvas.addEventListener('webglcontextlost', lost)
     canvas.addEventListener('webglcontextrestored', restored)
@@ -237,8 +239,7 @@ export function createEngine(
       lastTime = time
       const gl = renderer.getContext()
       if (gl.isContextLost()) return
-      // A custom atmosphere can itself be the shader that failed. Retry
-      // HDR in basic mode, then drop the optional sky once before giving up.
+      // Retry HDR in basic mode, then drop only the failing extension.
       for (;;) {
         try {
           return scene.render(time, still)
@@ -246,8 +247,9 @@ export function createEngine(
           if (gl.isContextLost()) return
           if (!(error instanceof ShaderError)) throw error
           if (scene.mode === 'basic') {
-            if (!world.sky || !(world.skyMap || world.rendering?.basicSky)) throw error
-            world.sky = undefined
+            if (error.customSurface && world.surfaces.custom) world.surfaces.custom = ''
+            else if (world.sky && (world.skyMap || world.rendering?.basicSky)) world.sky = undefined
+            else throw error
           }
           simplify(error)
         }

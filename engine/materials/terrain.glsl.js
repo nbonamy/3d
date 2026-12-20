@@ -8,7 +8,7 @@ void cliffSurface(inout vec3 n,inout vec3 diffuse,inout vec3 f0,inout float roug
     vec3 w=projectionWeights();
     vec3 p=P/cliffParams.x;
 #ifdef CLIFF_MAP
-    vec3 tint=triplanar(cliffMap,p,w);
+    vec3 tint=triplanar(cliffMap,p,w).rgb;
 #else
     vec3 tint=vec3(1.+.42*triplanarNoise(p*6.,w)+.17*triplanarNoise(p*37.,w));
 #endif
@@ -33,7 +33,7 @@ void frozenSurface(bool ice,inout vec3 n,inout vec3 diffuse,inout vec3 f0,inout 
     vec3 w=ice?projectionWeights():vec3(0.,1.,0.);
     vec3 tint=vec3(1.);
 #ifdef ICE_MAP
-    if(ice)tint=triplanar(iceMap,P/params.x,w);
+    if(ice)tint=triplanar(iceMap,P/params.x,w).rgb;
 #endif
 #ifdef SNOW_MAP
     if(!ice)tint=texture(snowMap,P.xz/params.x).rgb;

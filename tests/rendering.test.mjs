@@ -296,10 +296,26 @@ test('custom surfaces reject duplicate bindings, unsafe projections and invalid 
     { roughness: NaN },
     { roughness: 1.1 },
     { reflection: -1 },
+    { emission: -1 },
+    { emission: Infinity },
     { texture: 2 },
   ])
     assert.throws(() => load({ id: 9, ...settings }), /surface/i)
   assert.throws(() => load({ id: 5 }, { id: 5 }), /surface/i)
+})
+
+test('surface shaders keep live uniforms and reject invalid bindings before compilation', () => {
+  const plan = (shader) => sceneOptions({ build() {}, rendering: { materials: { shader } } })
+  const fragment = 'bool shadeSurface(float id,vec3 p,vec3 n,vec3 v,vec3 a,vec2 uv,out vec3 c){return false;}'
+  const uPower = { value: 1 }
+  const custom = programs(plan({ fragment, uniforms: { uPower } }), [])
+  assert.equal(custom.uniforms.uPower, uPower)
+  assert.ok(custom.fragment.includes(fragment))
+  assert.ok(!custom.depth.includes(fragment))
+  assert.ok(!programs(plan(undefined), []).fragment.includes(fragment))
+  assert.throws(() => plan({ fragment: ' ' }), /fragment/)
+  for (const uniforms of [{ time: uPower }, { 'u-bad': uPower }, { uPower: 1 }, { uPower: {} }, []])
+    assert.throws(() => plan({ fragment, uniforms }), /uniform/)
 })
 
 test('surface layers bind linear UV masks and only allocate object detail for active layers', () => {

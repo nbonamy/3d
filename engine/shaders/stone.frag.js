@@ -6,6 +6,13 @@ void main(){
     vec3 v=normalize(cameraPosition-P);
     float kind=materialOf(materialCode);
     if(pass==0&&isOverview()&&!visibleThroughFloor(P))discard;
+#ifdef CUSTOM_SURFACE
+    vec3 shaded;
+    if(shadeSurface(kind,P,n,v,mat.rgb,coord,shaded)){
+        color=vec4(shaded,atlasUV.y< -1.5 ? 2. : 1.);
+        return;
+    }
+#endif
 #ifdef HAS_CUTOUT
     if(kind==MAT_CUTOUT){
         vec4 texel=texture(cutoutMap,coord);
@@ -121,7 +128,8 @@ void main(){
     }
 #ifdef FINISHES
     float reflection=0.;
-    finishMaterial(uv,kind,n,diffuse,f0,rough,reflection,enamel);
+    vec3 emitted=vec3(0.);
+    finishMaterial(uv,kind,n,diffuse,f0,rough,reflection,enamel,emitted);
     if(kind==MAT_STEEL)isMetal=1.;
     if(reflection>0.)wet=reflection;
 #endif
@@ -157,7 +165,7 @@ void main(){
         c+=env*fresnel(f0,max(dot(n,v),.0))*(1.-rough*.63)*(wood?.61:enamel?.89:max(isMetal,wet*.6));
     }
 #ifdef FINISHES
-    c=finishLight(c,kind,v,n,rough,porcelain);
+    c=finishLight(c+emitted,kind,v,n,rough,porcelain);
 #endif
 #ifdef WEATHER
     c=outdoorLight(c,v,n,rough);

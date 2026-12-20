@@ -10,7 +10,11 @@ try {
     r.fulfill({ contentType: 'text/html', body: '<canvas></canvas>' }),
   )
   await page.goto(server.resolvedUrls.local[0] + 'fixture.html')
-  const { layers, gallery: results } = await page.evaluate(async () => {
+  const {
+    layers,
+    custom,
+    gallery: results,
+  } = await page.evaluate(async () => {
     const { createEngine, createModelBuilder } = await import('/engine/index.js')
     const print = document.createElement('canvas')
     print.width = print.height = 32
@@ -144,13 +148,89 @@ try {
         channels: [2, 3, 4].map((i) => diff(1, i, 80)),
       }
     }
+    async function customSurface(mode) {
+      const engine = createEngine(document.createElement('canvas'), { mode })
+      ctx.fillStyle = 'white'
+      ctx.fillRect(0, 0, 32, 32)
+      ctx.clearRect(0, 0, 16, 32)
+      ctx.fillStyle = 'rgba(255,255,255,0.12)'
+      ctx.fillRect(0, 0, 16, 32)
+      const uColors = { value: new Float32Array([1, 0, 0, 0, 1, 0]) }
+      const scene = await engine.load({
+        build() {
+          const b = createModelBuilder(64)
+          b.box(-0.5, 0, 0, 0.9, 1, 0.1, [1, 1, 1, 21])
+          b.box(0.5, 0, 0, 0.9, 1, 0.1, [0, 0, 0.35, 22])
+          return b.finish()
+        },
+        aperture: 0,
+        textures: { panel: print.toDataURL() },
+        lighting: { sunlight: [0, 0, 0], skyTint: [0, 0, 0], ambient: 0 },
+        environment: { resolution: 32 },
+        rendering: {
+          shadow: { size: 128 },
+          volumetrics: false,
+          temporal: false,
+          materials: {
+            surfaces: [{ id: 22, texture: 'panel', emission: 2 }],
+            shader: {
+              uniforms: { uColors },
+              fragment: `
+                uniform vec3 uColors[2];
+                bool shadeSurface(float id, vec3 p, vec3 n, vec3 viewDir, vec3 albedo, vec2 uv, out vec3 rgb) {
+                  if(id != 21.) return false;
+                  #ifdef SURFACE_HDR
+                  if(pass == 2) return false;
+                  #endif
+                  rgb = uColors[int(time)] * albedo * max(0.,dot(n,viewDir));
+                  return true;
+                }`,
+            },
+          },
+        },
+      })
+      scene.resize(240, 160)
+      scene.camera.position.set(0, 0, 3)
+      const gl = scene.renderer.getContext()
+      function pixel(x) {
+        const data = new Uint8Array(4)
+        gl.readPixels(x, 80, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, data)
+        return [...data]
+      }
+      scene.render(0)
+      const red = pixel(86)
+      const blue = [pixel(140), pixel(169)].sort((a, b) => a[2] - b[2])
+      scene.render(1)
+      const green = pixel(86)
+      uColors.value.set([0, 0, 1], 3)
+      scene.render(1)
+      const changed = pixel(86)
+      const result = { mode: scene.mode, red, green, blue, changed, error: gl.getError() }
+      engine.dispose()
+      return result
+    }
+    const custom = [await customSurface('auto'), await customSurface('basic')]
     const layers = [await layered('auto'), await layered('basic')]
     return {
       layers,
+      custom,
       gallery: [await gallery('auto', 1), await gallery('auto', 0), await gallery('basic', 1)],
     }
   })
   assert.deepEqual(errors, [])
+  assert.deepEqual(
+    custom.map((r) => r.mode),
+    ['hdr', 'basic'],
+  )
+  for (const { red, green, blue, changed, error } of custom) {
+    assert.equal(error, 0)
+    assert.ok(red[0] > red[1] + 70 && red[0] > red[2] + 70, JSON.stringify(custom))
+    assert.ok(green[1] > green[2] + 70 && green[1] > green[0] + 70, JSON.stringify(custom))
+    assert.ok(blue[1][2] > blue[0][2] + 55 && blue[0][2] > 25, JSON.stringify(custom))
+    for (const pixel of [blue[1], changed])
+      assert.ok(pixel[2] > pixel[0] + 70 && pixel[2] > pixel[1] + 70, JSON.stringify(custom))
+  }
+  console.log('✓ live surface uniforms and alpha-masked emission render in HDR and basic')
   for (const layer of layers) {
     assert.equal(layer.neutral, 0)
     assert.ok(layer.detail > 1000 && layer.channels.every((n) => n > 1000), JSON.stringify(layer))

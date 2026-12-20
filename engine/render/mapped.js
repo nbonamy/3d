@@ -5,6 +5,21 @@ import { addTerrainPresets } from '../materials/terrain.js'
 import projectionCode from '../shaders/projection.glsl.js'
 import finishes from '../shaders/finishes.glsl.js'
 
+// Keep the application's uniform objects live across frames and renderer changes.
+function customSurface(shader, uniforms) {
+  if (shader == null) return ''
+  const { fragment, uniforms: bindings = {} } = shader
+  if (typeof fragment !== 'string' || !fragment.trim()) throw TypeError('Expected surface fragment source')
+  if (!bindings || typeof bindings !== 'object' || Array.isArray(bindings))
+    throw TypeError('Expected a surface uniform dictionary')
+  for (const [name, binding] of Object.entries(bindings)) {
+    if (!/^u[A-Za-z0-9_]+$/.test(name) || !binding || !Object.hasOwn(binding, 'value'))
+      throw TypeError('Invalid surface uniform: ' + name)
+    uniforms[name] = binding
+  }
+  return '#define CUSTOM_SURFACE\n' + fragment
+}
+
 // Resolve one palette per world. Texture keys are application data and never
 // become GLSL identifiers. Share samplers across materials using the same map.
 export function surfacePlan(rendering = {}) {
@@ -24,6 +39,7 @@ export function surfacePlan(rendering = {}) {
       relief = 0,
       roughness = 0.65,
       reflection = 0,
+      emission = 0,
     } = surface
     if (!Number.isSafeInteger(id) || id < 0 || ids.has(id))
       throw RangeError('Invalid or duplicate surface ID')
@@ -35,10 +51,12 @@ export function surfacePlan(rendering = {}) {
       !Number.isFinite(relief) ||
       relief < 0 ||
       !unit(roughness) ||
-      !unit(reflection)
+      !unit(reflection) ||
+      !Number.isFinite(emission) ||
+      emission < 0
     )
       throw RangeError('Invalid surface parameters')
-    let tint = 'vec3(1.)'
+    let texel = 'vec4(1.)'
     if (texture != null) {
       if (typeof texture !== 'string' || !texture) throw TypeError('Expected a surface texture key')
       if (!slots.has(texture)) {
@@ -50,18 +68,19 @@ export function surfacePlan(rendering = {}) {
       const map = slots.get(texture)
       if (projection === 'triplanar') {
         plan.triplanar = true
-        tint = `triplanar(${map},P/${f(tileSize)},projectionWeights())`
+        texel = `triplanar(${map},P/${f(tileSize)},projectionWeights())`
       } else {
         const uv = projection === 'xz' ? 'P.xz' : 'coord'
-        tint = `texture(${map},${uv}/${f(tileSize)}).rgb`
+        texel = `texture(${map},${uv}/${f(tileSize)})`
       }
     }
     plan.reflections ||= reflection > 0
     plan.cases.push(`if(kind==${f(id)}){
-        vec3 tint=${tint};
-        diffuse=mat.rgb*tint;
+        vec4 texel=${texel};
+        diffuse=mat.rgb*texel.rgb;
+        ${emission ? `emitted=diffuse*texel.a*${f(emission)};` : ''}
         n=normalize(N)*(gl_FrontFacing?1.:-1.);
-        ${relief ? `n=bump(n,${f(relief)}*dot(tint,vec3(.2126,.7152,.0722)));` : ''}
+        ${relief ? `n=bump(n,${f(relief)}*dot(texel.rgb,vec3(.2126,.7152,.0722)));` : ''}
         rough=${f(roughness)};
         f0=vec3(.04);
         reflection=${f(reflection)};
@@ -79,6 +98,7 @@ export function surfacePlan(rendering = {}) {
     uniforms,
     defines,
     reflections,
+    custom: customSurface(rendering.materials?.shader, uniforms),
     shader: rendering.materials
       ? [...plan.helpers, finishes(plan.cases.join('\n')), detail(rules)].join('\n')
       : '',

@@ -142,8 +142,8 @@ try {
     })
     beam.resize(320, 240)
     beam.camera.position.set(0, 0, 4)
-    function sampleBeam() {
-      beam.render(1)
+    function sampleBeam(still = false) {
+      beam.render(1, still)
       const gl = beam.renderer.getContext()
       return [85, 160, 235].map((x) => {
         const pixel = new Uint8Array(4)
@@ -156,6 +156,30 @@ try {
     const rightBeam = sampleBeam()
     beam.uniforms.fixtureColor.value[1].set(0, 0, 0, 0)
     const off = sampleBeam()
+    // Start with no history targets, then alternate views. A still frame
+    // would retain the previous beam if the history survived the switch.
+    const { camera } = beam
+    const projection = camera.projectionMatrix.clone()
+    const inverse = camera.projectionMatrixInverse.clone()
+    const stable = () =>
+      projection.equals(camera.projectionMatrix) && inverse.equals(camera.projectionMatrixInverse)
+    beam.setTemporal(true)
+    sampleBeam(true)
+    const jittered = camera.projectionMatrix.clone()
+    beam.setTemporal(true)
+    sampleBeam(true)
+    const accumulated = !jittered.equals(camera.projectionMatrix) && beam.uniforms.frame.value === 1
+    beam.setTemporal(false)
+    const restored = stable()
+    beam.uniforms.fixtureColor.value[1].set(1, 0, 0, 0)
+    const direct = sampleBeam(true)
+    beam.setTemporal(false)
+    const repeat = sampleBeam(true)
+    const unjittered = stable()
+    beam.setTemporal(true)
+    const fresh = sampleBeam(true)
+    const restarted = jittered.equals(camera.projectionMatrix) && beam.uniforms.frame.value === 0
+    const temporal = { accumulated, restored, direct, repeat, unjittered, fresh, restarted }
     const [first, second] = await Promise.all([engine.load(world), engine.load(world)])
     const superseded = first === null && !!second
     engine.dispose()
@@ -166,9 +190,14 @@ try {
     } catch {
       disposed = true
     }
-    return { results, superseded, disposed, cutouts, leftBeam, rightBeam, off }
+    return { results, superseded, disposed, cutouts, leftBeam, rightBeam, off, temporal }
   })
   const { leftBeam, rightBeam, off } = result
+  const { accumulated, restored, direct, repeat, unjittered, fresh, restarted } = result.temporal
+  assert.ok(accumulated && restored && unjittered && restarted, JSON.stringify(result.temporal))
+  assert.deepEqual(direct, rightBeam)
+  assert.deepEqual(repeat, rightBeam)
+  assert.ok(Math.abs(fresh[2] - rightBeam[2]) < 5, JSON.stringify({ fresh, rightBeam }))
   assert.ok(leftBeam[0] > leftBeam[2] + 100 && rightBeam[2] > rightBeam[0] + 100)
   assert.ok(leftBeam[1] < 30 && rightBeam[1] < 30 && off.every((red) => red < 30))
   for (const [mode, left, right, shadow, lit] of result.cutouts) {

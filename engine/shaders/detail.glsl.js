@@ -26,11 +26,11 @@ void microSurface(vec2 strength,inout vec3 n,inout vec3 f0,inout float rough){
     f0=mix(f0,vec3(.055),coverage);
 }
 #endif
-void finishMaterial(vec2 uv, float kind, inout vec3 n, inout vec3 diffuse, inout vec3 f0, inout float rough, inout float reflection, inout bool coated){
+void finishMaterial(vec2 uv, float kind, inout vec3 n, inout vec3 diffuse, inout vec3 f0, inout float rough, inout float reflection, inout bool coated,inout vec3 emitted){
     vec3 wear=vec3(0.);
     vec2 detail=vec2(0.);
     ${rules}
-    baseFinish(uv,kind,n,diffuse,f0,rough,reflection,coated,wear.g);
+    baseFinish(uv,kind,n,diffuse,f0,rough,reflection,coated,wear.g,emitted);
     diffuse*=1.-.65*wear.r;
     reflection*=(1.-.78*wear.r)*(1.-.95*wear.g);
     rough=mix(rough,1.,wear.b);

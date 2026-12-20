@@ -111,7 +111,9 @@ struct Light{
     Light operator+(Light b)const{return {rgb+b.rgb,sky+b.sky};}
     Light operator*(float w)const{return {rgb*w,sky*w};}
 };
-V sun,solar,core,skyColor,lamp;
+struct PointLight { V position,color; };
+vector<PointLight> lights;
+V sun,solar,skyColor;
 Light gather(V p,V normal,int spp,uint32_t key){
     Sampler r{(key+1)*2654435769u};
     Light sum{};
@@ -134,11 +136,12 @@ Light gather(V p,V normal,int spp,uint32_t key){
             weight=weight*tri.albedo;
             float cosLight=n.dot(sun),end=100;
             if(cosLight>0 && hit<true>(o,sun,end)<0)sum.rgb=sum.rgb+weight*solar*cosLight;
-            V l=core-o;
-            float dist2=l.dot(l);
-            if(n.dot(l)>0 && dist2<225){
+            for(const auto &light:lights){
+                V l=light.position-o;
+                float dist2=l.dot(l);
+                if(n.dot(l)<=0 || dist2>=225)continue;
                 end=sqrtf(dist2);l=l*(1/end);
-                if(hit<true>(o,l,end)<0)sum.rgb=sum.rgb+weight*lamp*(n.dot(l)/(dist2+.36f));
+                if(hit<true>(o,l,end)<0)sum.rgb=sum.rgb+weight*light.color*(n.dot(l)/(dist2+.36f));
             }
             if(b!=3)d=r.diffuse(n);
         }
@@ -160,7 +163,10 @@ int main(int argc,char **argv){
     auto num=[&](){return int(f());};
     auto vec=[&](){return V{f(),f(),f()};};
     int size=num(),nCharts=num(),nt=num();
-    sun=vec();solar=vec();core=vec();skyColor=vec();lamp=vec();
+    auto addLight=[](V position,V color){
+        if(color.x || color.y || color.z)lights.push_back({position,color});
+    };
+    sun=vec();solar=vec();V core=vec();skyColor=vec();addLight(core,vec());
     V low=vec(),high=vec();
     int nx=num(),ny=num(),nz=num();
     vector<Chart> charts;
@@ -168,6 +174,13 @@ int main(int argc,char **argv){
     for(int i=0;i<nt;i++){
         V a=vec(),b=vec(),c=vec(),u=b-a,v=c-a,k=vec();
         tris.push_back({a,u,v,u.cross(v).unit(),k,(a+b+c)*(1.f/3)});
+    }
+    if(in.peek()!=EOF){
+        int count=num();
+        for(int i=0;i<count;i++){
+            V position=vec();
+            addLight(position,vec());
+        }
     }
     build(0,nt);
     cerr<<nt<<" triangles, "<<nCharts<<" charts, "<<spp<<" paths per texel, "<<threads<<" workers\n";

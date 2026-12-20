@@ -2,7 +2,7 @@ import * as T from 'three'
 
 // Billboard quads avoid the platform point-size limit and let long streaks
 // cross the viewport edge without losing the entire particle at its centre.
-export function createSprites({ capacity, color = [1, 1, 1] }, map, opaqueDepth, temporal = false) {
+export function createSprites({ capacity, color = [1, 1, 1] }, map, opaqueDepth, jitter) {
   if (!Number.isSafeInteger(capacity) || capacity < 1) throw RangeError('Invalid sprite capacity')
   const geometry = new T.InstancedBufferGeometry()
   const quad = new T.PlaneGeometry()
@@ -20,9 +20,10 @@ export function createSprites({ capacity, color = [1, 1, 1] }, map, opaqueDepth,
     transparent: true,
     depthWrite: false,
     depthTest: !opaqueDepth,
-    defines: { SPRITE_MAP: !!map, SHARP_SPRITES: !!opaqueDepth, REMOVE_JITTER: !!opaqueDepth && temporal },
-    uniforms: { spriteMap: { value: map }, opaqueDepth: { value: opaqueDepth } },
+    defines: { SPRITE_MAP: !!map, SHARP_SPRITES: !!opaqueDepth },
+    uniforms: { spriteMap: { value: map }, opaqueDepth: { value: opaqueDepth }, jitter: { value: jitter } },
     vertexShader: `
+      uniform vec2 jitter;
       attribute vec4 centerSize,appearance;
       attribute vec3 particleColor;
       varying vec3 tint;
@@ -32,8 +33,8 @@ export function createSprites({ capacity, color = [1, 1, 1] }, map, opaqueDepth,
         float c=cos(appearance.z),s=sin(appearance.z);
         p.xy+=mat2(c,s,-s,c)*(position.xy*vec2(appearance.y,1.)*centerSize.w);
         gl_Position=projectionMatrix*p;
-        #ifdef REMOVE_JITTER
-        gl_Position.xy+=projectionMatrix[2].xy*gl_Position.w;
+        #ifdef SHARP_SPRITES
+        gl_Position.xy+=jitter*gl_Position.w;
         #endif
         tint=particleColor;
         particle=vec4(uv,appearance.x,appearance.w);

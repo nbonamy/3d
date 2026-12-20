@@ -87,6 +87,32 @@ world.rendering = {
 - `projection` defaults to mesh `uv`. Use `xz` for a horizontal world projection or `triplanar` to blend three projections on curved and steep surfaces. `tileSize` sets the repeat interval in UV units or world metres and defaults to 1.
 - `relief` scales luminance into bump height in metres and defaults to 0. `roughness` runs from smooth (0) to rough (1) and defaults to 0.65.
 - `reflection` controls reflection strength from 0 (default) to 1 in HDR. The environment probe supplies offscreen reflections. Set `rendering.reflections` to `false` to skip screen-space tracing, or configure the trace distance in metres, ripple strength and optional highlight scattering with `{ distance: 23, ripple: 1, scatter: true }`.
+- `emission` adds a glow in both rendering modes. Set a nonnegative multiplier such as `{ id: 31, texture: 'signs', emission: 2 }`. The renderer multiplies the linear texture color by the mesh tint, texture alpha and emission strength. Alpha controls brightness while the surface stays opaque. Without a texture the entire surface emits its tint. The default is 0. Use fixtures to illuminate nearby objects.
+
+### Customize surface shading
+
+Use `rendering.materials.shader` to supply a GLSL 3 function for the opaque mesh. Return `true` with a linear RGB color to replace the material and lighting for a pixel. Return `false` to keep the usual shading. Both paths use the renderer's exposure and output conversion.
+
+```js
+const uStrength = { value: 1 }
+world.rendering.materials.shader = {
+  uniforms: { uStrength },
+  fragment: `
+    uniform float uStrength;
+    bool shadeSurface(float id, vec3 p, vec3 n, vec3 viewDir, vec3 albedo, vec2 uv, out vec3 rgb) {
+      if (id != 15.) return false;
+      float rim = pow(1. - clamp(dot(n, viewDir), 0., 1.), 3.);
+      rgb = albedo * (.2 + uStrength * rim);
+      return true;
+    }
+  `,
+}
+```
+
+- `id` is the material ID within the section. `p` and the viewer-facing unit normal `n` are in world space. `viewDir` points toward the camera. `albedo` is the original mesh tint and `uv` is the mesh UV. The shader also has `cameraPosition`, `time`, and the vertex position and normal before shader animation (`localP` and `localN`).
+- Prefix application uniforms with `u` and declare them in the fragment source. Update their Three.js wrappers directly, for example `uStrength.value = 2`. The same objects are available through `scene.uniforms`. The application owns the lifetime of any textures supplied as uniforms.
+- Use `#ifdef SURFACE_HDR` for HDR-only code. In HDR, `pass == 2` captures the environment probe. Skip sampling `radiance` during that pass. The hook runs before stock cutout and lighting rules. Depth-only shadows and transparent glass use separate shaders.
+- If a program fails to link, the engine retries in basic mode. If the custom surface still fails, the engine logs a warning and renders the stock materials.
 
 ### Layer surface details
 
@@ -222,6 +248,24 @@ Call `environment.update` each frame while the weather is animated. It returns w
 
 ### Bake multiple light sources
 
+For a fixed indoor lighting setup, combine the reflected light from several fixtures in a single RGB bake. Pass one lighting description to `bakeLayers` and use the resulting `buffers.irradiance` and `buffers.probes`.
+
+```js
+const lighting = {
+  ...world.lighting,
+  bulb: [0, 0, 0],
+  bakeLights: [
+    { position: [-2, 1.8, 0], color: [0.8, 0.4, 0.16] },
+    { position: [2, 1.8, 0], color: [0.8, 0.4, 0.16] },
+  ],
+}
+const { buffers } = bakeLayers(world, [lighting], { samples: 256 })
+```
+
+Each bake light is a point source with a position in world metres and a nonnegative linear RGB strength. The tracer checks visibility to each light separately at each bounce. Like the original `core` light, each source contributes within 15 metres and uses `1 / (distance² + 0.36)` attenuation. Set `bulb` to zero when the list includes that light. Keep emitters clear of closed geometry in the traced mesh. Configure direct lights separately through `lighting.lamps` and `rendering.lighting.fixtures`. Animated lights and spot cones affect direct shading only.
+
+### Bake independent lighting responses
+
 Import `bakeLayers` and `bakeInputs` from `@nbonamy/3d/bake/layers.mjs` in a Node.js script. Pass the world and an ordered array of lighting descriptions. Start with the sky, add four sun directions per seasonal key, then one white light per circuit. The renderer interpolates the decoded lighting in linear space.
 
 ```js
@@ -254,6 +298,7 @@ for (let i = 0; i < 16; i++) scene.render(5, true)
 ```
 
 - For animation, call `scene.render(seconds)` once per frame. For a still, hold time and camera fixed and pass `true` to accumulate samples.
+- For a stable overhead or precision view, call `scene.setTemporal(false)` before rendering. It immediately removes projection jitter and disables temporal filtering. Call `scene.setTemporal(true)` to resume. Each change resets history. Repeating the same setting preserves history. HDR starts with `rendering.temporal` (default `true`). Basic mode accepts either setting and always renders without jitter.
 - Call `scene.resize(width, height, pixelRatio)` on resize and reapply the view for portrait framing. Call `scene.reset()` after a camera cut to clear the previous image history.
 - Reuse the engine and canvas across scenes. `await engine.load(nextWorld)` replaces the current scene when assets are ready. A superseded request returns `null`. Call `engine.dispose()` when closing the viewer.
 

@@ -41,7 +41,8 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   const { sun, sunlight, core = world.focus, lamps = [], shadowRadius, shadowCenter } = lighting
   const { shadow: shadows = {}, weather } = options
   const dust = weather?.particles ?? world.dust ?? { min: [0, 0, 0], size: [1, 1, 1], count: 0 }
-  const temporalAA = options.temporal !== false
+  let temporalAA = options.temporal !== false
+  const jitter = new T.Vector2()
   const sharp = options.sprites?.sharp === true
   const contacts = options.contacts && createContactMap(options.contacts)
   const pipeline = programs(world, lamps, layers, contacts)
@@ -83,7 +84,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     fog = hdr(),
     combined = hdr()
   const sprites =
-    options.sprites && createSprites(options.sprites, world.spriteMap, sharp && main.depthTexture, temporalAA)
+    options.sprites && createSprites(options.sprites, world.spriteMap, sharp && main.depthTexture, jitter)
   const env = new T.WebGLCubeRenderTarget(environment.resolution ?? 256, {
     type: T.HalfFloatType,
     generateMipmaps: true,
@@ -288,6 +289,20 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   function reset() {
     samples = 0
   }
+  function setTemporal(enabled) {
+    if (enabled === temporalAA) return
+    temporalAA = enabled
+    // Allocate on first use and keep the targets across camera changes.
+    if (enabled && !history) {
+      history = hdr()
+      result ??= hdr()
+      history.setSize(main.width, main.height)
+      result.setSize(main.width, main.height)
+    }
+    jitter.set(0, 0)
+    camera.updateProjectionMatrix()
+    reset()
+  }
   function setShadowCenter(x, y, z) {
     center.set(x, y, z)
     uniforms.shadowFade.value = 1
@@ -345,11 +360,16 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
       reset()
     }
     if (waves) uniforms.rippleMap.value = waves.updatePool(time)
-    const frame = samples % 32
+    const frame = temporalAA ? samples % 32 : 0
     uniforms.frame.value = frame
     if (temporalAA) {
-      camera.projectionMatrix.elements[8] = (2 * (halton(frame + 1, 2) - 0.5)) / main.width
-      camera.projectionMatrix.elements[9] = (2 * (halton(frame + 1, 3) - 0.5)) / main.height
+      jitter.set(
+        (2 * (halton(frame + 1, 2) - 0.5)) / main.width,
+        (2 * (halton(frame + 1, 3) - 0.5)) / main.height,
+      )
+      camera.updateProjectionMatrix()
+      camera.projectionMatrix.elements[8] += jitter.x
+      camera.projectionMatrix.elements[9] += jitter.y
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
     }
     uniforms.focus.value = camera.position.distanceTo(world.focus)
@@ -415,7 +435,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
         renderer.setClearColor(clearColor, alpha)
       }
     }
-    let source = (history ?? combined).texture
+    let source = (temporalAA ? history : combined).texture
     grade.uniforms.base.value = source
     for (const { tmp, end } of levels) {
       blur.uniforms.prefilter.value = source === grade.uniforms.base.value
@@ -483,6 +503,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     render,
     renderer,
     reset,
+    setTemporal,
     relight,
     waves,
     dispose,

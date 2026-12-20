@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 
 export function serialize(scene) {
   const { atlasSize, probes } = scene
-  const { sun, sunlight, core, skyTint, bulb } = scene.lighting
+  const { sun, sunlight, core, skyTint, bulb, bakeLights = [] } = scene.lighting
+  if (!Array.isArray(bakeLights)) throw TypeError('Expected a bakeLights array')
   const { geometry, charts, traceCount } = scene.build()
   const { position, pigment } = geometry.attributes
   const data = [
@@ -30,6 +31,17 @@ export function serialize(scene) {
     data.push(kd * pigment.getX(a), kd * pigment.getY(a), kd * pigment.getZ(a))
   }
 
+  // Append extra point sources after the triangles to preserve chart offsets
+  // and the signatures of scenes using only the original core light.
+  if (bakeLights.length) {
+    const triple = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)
+    data.push(bakeLights.length)
+    for (const light of bakeLights) {
+      if (!triple(light?.position) || !triple(light.color) || light.color.some((c) => c < 0))
+        throw TypeError('Expected bakeLights with finite XYZ positions and nonnegative RGB colors')
+      data.push(...light.position, ...light.color)
+    }
+  }
   return Buffer.from(new Float32Array(data).buffer)
 }
 

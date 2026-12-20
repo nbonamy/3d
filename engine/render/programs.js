@@ -160,6 +160,8 @@ export function programs(world, lamps, layers, contacts) {
     r.materials && glazing,
     r.weather && weather,
     defines.SCENERY && scenery,
+    world.surfaces.custom && '#define SURFACE_HDR',
+    world.surfaces.custom,
     fragment,
   ]
   return {
