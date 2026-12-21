@@ -144,6 +144,26 @@ test('invalid surface IDs, regions and fixture bindings fail before GPU compilat
   assert.throws(() => programs(w, [[1, 2, 3]]), /index/)
 })
 
+test('independent LED and shadow slots belong to each loaded world', () => {
+  const load = (materials, groundShadows) =>
+    sceneOptions({ build() {}, rendering: { materials, groundShadows } }).surfaces.uniforms
+  const shadows = [{ size: [1, 2] }, { size: [3, 4], opacity: 0.6 }]
+  const a = load({ leds: [23, 24] }, shadows)
+  const b = load({ leds: [23, 24] }, shadows)
+  a.groundTransforms.value[0].makeTranslation(3, 0, 0)
+  a.ledIntensities.value[0] = 9
+  assert.ok(a.groundTransforms.value[1].equals(new Matrix4()))
+  assert.ok(b.groundTransforms.value[0].equals(new Matrix4()))
+  assert.deepEqual([...b.ledIntensities.value], [1, 1])
+  assert.equal(load({}).ledIntensities, undefined)
+  assert.equal(load({}).groundTransforms, undefined)
+  for (const leds of [[23, 23], [28], [-1], [1.5], 5])
+    assert.throws(() => load({ types: { led: 28 }, leds }), /LED/)
+  assert.throws(() => load({ leds: [24], surfaces: [{ id: 24 }] }), /duplicate/)
+  for (const shadow of [{ size: [0, 4] }, { size: [1] }, { size: [1, 2], opacity: 2 }])
+    assert.throws(() => load({}, [shadow]), /shadow/)
+})
+
 test('mesh cutouts stay in main, outside helpers writing the fragment output on D3D11', () => {
   const world = sceneOptions({
     build() {},

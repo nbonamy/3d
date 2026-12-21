@@ -16,6 +16,7 @@ try {
     async function check(mode, reflections) {
       const engine = createEngine(canvas, { mode })
       const part = {}
+      const second = {}
       const scene = await engine.load({
         build() {
           const b = createModelBuilder(64)
@@ -24,6 +25,7 @@ try {
             b.box(0, 0.68, 0, 2, 0.8, 1, [0.025, 0.04, 0.15, 27])
             b.box(0, 0.78, 0.51, 1.6, 0.18, 0.04, [1, 0, 0, 28])
           })
+          b.movable(second, () => b.box(0, 0.78, 0.51, 1.6, 0.18, 0.04, [1, 0, 0, 29]))
           return b.finish()
         },
         aperture: 0,
@@ -34,8 +36,9 @@ try {
           volumetrics: false,
           reflections,
           occlusion: { strength: 0 },
-          materials: { types: { wetAsphalt: 26, clearcoat: 27, led: 28 } },
+          materials: { types: { wetAsphalt: 26, clearcoat: 27, led: 28 }, leds: [29] },
           groundShadow: { size: [2, 4], opacity: 0.9 },
+          groundShadows: [{ size: [2, 4], opacity: 0.9 }],
           lens: { capacity: 2 },
           sprites: { capacity: 8, color: [0, 3, 0] },
           haze: { density: 0.004, color: [0.1, 0.2, 0.3] },
@@ -47,6 +50,8 @@ try {
       camera.lookAt(0, 0.1, 0)
       const pose = uniforms.groundTransform.value.makeRotationX(0.12)
       model.updateTransform(part, pose)
+      const other = uniforms.groundTransforms.value[0].makeTranslation(-10, 0, 0)
+      model.updateTransform(second, other)
       const gl = renderer.getContext()
       function draw(raw = false) {
         scene.render(1)
@@ -105,7 +110,35 @@ try {
       scene.setSprites([])
       model.updateTransform(part, pose)
       const gone = draw()
+      // Move only the contact footprints, keeping both emitters in view.
+      model.updateTransform(part, pose.makeTranslation(-1.5, 0, 0))
+      model.updateTransform(second, other.makeTranslation(1.5, 0, 0))
+      function pair(left, right) {
+        uniforms.ledIntensity.value = left
+        uniforms.ledIntensities.value[0] = right
+        const pixels = draw(true)
+        const red = [0, 0],
+          floor = [0, 0]
+        for (let i = 0; i < pixels.length; i += 4) {
+          const x = (i / 4) % 480,
+            y = Math.floor(i / 1920)
+          const side = x < 240 ? 0 : 1
+          if (y > 170 && pixels[i] > pixels[i + 1] + 60) red[side]++
+          if (Math.abs(Math.abs(x - 240) - 108) < 14 && y > 115 && y < 130)
+            floor[side] += pixels[i + 2]
+        }
+        return { red, floor }
+      }
+      const both = pair(0, 0)
+      other.setPosition(10, 0, 0)
+      const left = pair(5, 0)
+      pose.setPosition(-10, 0, 0)
+      other.setPosition(1.5, 0, 0)
+      const right = pair(0, 5)
       const result = {
+        both,
+        left,
+        right,
         mode: scene.mode,
         colors,
         drops,
@@ -134,6 +167,14 @@ try {
     assert.ok(uncovered.ground > lit.ground * 1.15)
     assert.ok(hazy.red < lit.red / 2)
   }
+  for (const { mode, both, left, right } of results) {
+    const info = JSON.stringify({ mode, both, left, right })
+    for (const [i, active, inactive] of [[0, left, right], [1, right, left]]) {
+      assert.ok(active.red[i] > both.red[i] + 200 && inactive.red[i] < both.red[i] + 20, info)
+      assert.ok(inactive.floor[i] > active.floor[i] * 1.15, info)
+      assert.ok(Math.abs(active.floor[i] - both.floor[i]) < both.floor[i] * 0.1, info)
+    }
+  }
   for (const {
     mode,
     drops,
@@ -146,7 +187,7 @@ try {
   }
   assert.ok(results[0].lit.reflection > results[1].lit.reflection + 100)
   console.log(
-    '✓ rigid motion, LEDs, sloped wet reflections, ground shadow, haze, spray tints and lens refraction',
+    '✓ rigid motion, independent LEDs and ground shadows, sloped wet reflections, haze, spray tints and lens refraction',
   )
 } finally {
   await browser.close()

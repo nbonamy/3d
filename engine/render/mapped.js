@@ -1,3 +1,4 @@
+import { Matrix4 } from 'three'
 import { surfaceLayers } from './detail.js'
 import detail from '../shaders/detail.glsl.js'
 import { scalar as f } from './regions.js'
@@ -23,12 +24,31 @@ function customSurface(shader, uniforms) {
 // Resolve one palette per world. Texture keys are application data and never
 // become GLSL identifiers. Share samplers across materials using the same map.
 export function surfacePlan(rendering = {}) {
-  const { materials: { types = {}, surfaces = [] } = {} } = rendering
+  const { materials = {}, groundShadows = [] } = rendering
+  const { types = {}, surfaces = [], leds = [] } = materials
   const plan = { uniforms: {}, defines: {}, maps: [], helpers: [], cases: [] }
   addTerrainPresets(plan, rendering)
   const ids = new Set(Object.values(types))
   const slots = new Map()
   const unit = (x) => Number.isFinite(x) && x >= 0 && x <= 1
+  if (!Array.isArray(leds)) throw TypeError('Expected an LED material array')
+  for (const id of leds) {
+    if (!Number.isSafeInteger(id) || id < 0 || ids.has(id))
+      throw RangeError('Invalid or duplicate LED material ID')
+    ids.add(id)
+  }
+  if (leds.length) plan.uniforms.ledIntensities = { value: new Float32Array(leds.length).fill(1) }
+  if (!Array.isArray(groundShadows)) throw TypeError('Expected a ground shadow array')
+  for (const shadow of groundShadows) {
+    const size = shadow?.size
+    if (
+      size?.length !== 2 ||
+      !Array.from(size).every((x) => Number.isFinite(x) && x > 0) ||
+      !unit(shadow.opacity ?? 0.8)
+    )
+      throw RangeError('Invalid ground shadow size or opacity')
+  }
+  if (groundShadows.length) plan.uniforms.groundTransforms = { value: groundShadows.map(() => new Matrix4()) }
   if (!Array.isArray(surfaces)) throw TypeError('Expected a surface array')
   for (const surface of surfaces) {
     const {

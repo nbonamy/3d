@@ -57,7 +57,8 @@ void main(){
     rgb+=f0*(1.-rough)*(.22+gloss)*skyTint;
     if(kind==MAT_LUMINAIRE)rgb+=lampsOn*litEmission(P);
     if(kind==MAT_SHADE)rgb+=lampsOn*vec3(.60,.38,.20);
-    if(kind==MAT_LED)rgb=mat.rgb*ledIntensity;
+    float power;
+    if(ledPower(kind,power))rgb=mat.rgb*power;
     color=basicOutput(rgb+emitted);
 }
 `

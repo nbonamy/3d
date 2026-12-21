@@ -64,8 +64,10 @@ function substrate(types = {}) {
 }
 
 // Both renderers use the same material patterns and contact shadows.
-export function finishRules({ materials = {}, contacts, groundShadow } = {}) {
-  const { tiles = {}, deckPitch = 0.15, recesses, occluders, emission } = materials
+export function finishRules({ materials = {}, contacts, groundShadow, groundShadows = [] } = {}) {
+  const { tiles = {}, deckPitch = 0.15, recesses, occluders, emission, leds = [] } = materials
+  const shadow = ({ size, opacity = 0.8 }, pose) =>
+    `visibility=min(visibility,footprintVisibility(p,${pose},${v(size, 2)},${f(opacity)}));`
   const waterline = lines(
     tiles.patterns,
     ({ bounds, pattern }) =>
@@ -85,16 +87,30 @@ export function finishRules({ materials = {}, contacts, groundShadow } = {}) {
  }`,
     visibility: `
  uniform float ledIntensity,hemisphere;
+ ${leds.length ? `uniform float ledIntensities[${leds.length}];` : ''}
+ bool ledPower(float kind,out float power){
+   #ifdef FINISHES
+   if(kind==MAT_LED){power=ledIntensity;return true;}
+   ${lines(leds, (id, i) => `if(kind==${f(id)}){power=ledIntensities[${i}];return true;}`)}
+   #endif
+   return false;
+ }
  #ifdef HAS_CUTOUT
  uniform sampler2D cutoutMap;
  #endif
  uniform mat4 groundTransform;
- float groundVisibility(vec3 p){
-   ${groundShadow ? `
-   vec3 q=transpose(mat3(groundTransform))*(p-groundTransform[3].xyz);
-   vec2 d=abs(q.xz)*2./${v(groundShadow.size, 2)};
+ ${groundShadows.length ? `uniform mat4 groundTransforms[${groundShadows.length}];` : ''}
+ float footprintVisibility(vec3 p,mat4 pose,vec2 size,float opacity){
+   vec3 q=transpose(mat3(pose))*(p-pose[3].xyz);
+   vec2 d=abs(q.xz)*2./size;
    float footprint=1.-smoothstep(.48,1.22,length(max(d-.4,0.))+.4);
-   return 1.-${f(groundShadow.opacity ?? 0.8)}*footprint*(1.-smoothstep(.04,.26,abs(q.y)));` : 'return 1.;'}
+   return 1.-opacity*footprint*(1.-smoothstep(.04,.26,abs(q.y)));
+ }
+ float groundVisibility(vec3 p){
+   float visibility=1.;
+   ${groundShadow ? shadow(groundShadow, 'groundTransform') : ''}
+   ${lines(groundShadows, (s, i) => shadow(s, `groundTransforms[${i}]`))}
+   return visibility;
  }
  float contactVisibility(vec3 p,vec3 n){
    if(n.y<.65)return 1.;
