@@ -79,6 +79,6 @@ The [engine guide](ENGINE.md) covers [adding a scene](ENGINE.md#add-a-scene), [c
 
 ## Games
 
-[Play Rainline or Alpenglow](https://www.bonamy.fr/3d-games/). The selector loads gameplay previews and opens each game in the same tab.
+[Play Rainline, Alpenglow, Snooker or Rift](https://www.bonamy.fr/3d-games/). The selector loads gameplay previews and opens each game in the same tab.
 
-To build the games site, keep `3d-race` and `3d-snow` alongside this checkout and run `npm ci` in each project. Run `npm run games` here to preview [the selector](http://127.0.0.1:5194/3d-games/). Run `npm run games:test` against the preview or set `SITE` to a published URL with a trailing slash. `npm run games:build` writes the standalone site to `games/dist/3d-games/`.
+To build the games site, keep `3d-race`, `3d-snow`, `3d-snooker` and `3d-mtb` alongside this checkout and run `npm ci` in each project. Run `npm run games` here to preview [the selector](http://127.0.0.1:5194/3d-games/). Run `npm run games:test` against the preview or set `SITE` to a published URL with a trailing slash. `npm run games:build` writes the standalone site to `games/dist/3d-games/`.
