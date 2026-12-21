@@ -11,7 +11,8 @@ export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sec
     extras = []
   const { add } = builder
   const ranges = []
-  let vertices = 0
+  let vertices = 0,
+    indices = 0
   let xf = new T.Matrix4(),
     part = 0,
     decor = false
@@ -51,14 +52,16 @@ export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sec
   // Keep movable parts contiguous in the engine's shared vertex buffer.
   function movable(item, build) {
     detail(() => {
-      const start = vertices
+      const start = vertices,
+        first = indices
       build()
-      ranges.push({ item, start, count: vertices - start })
+      ranges.push({ item, start, count: vertices - start, first, length: indices - first })
     })
   }
   function emit(g, material, density = 0) {
     vertices += g.attributes.position.count
     if (!g.index) g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i))
+    indices += g.index.count
     if (!g.attributes.uv)
       g.setAttribute('uv', new T.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2))
     if (!g.attributes.normal) g.computeVertexNormals()
@@ -157,7 +160,7 @@ export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sec
     const translation = new T.Matrix4(),
       bounds = new T.Box3(),
       sphere = new T.Sphere()
-    for (const { item, start, count } of ranges) {
+    for (const { item, start, count, first, length } of ranges) {
       const { x, y = 0, z } = item
       // Negative lightmap X selects probes. Tag the unused Y for camera blur.
       for (let i = start; i < start + count; i++) geometry.attributes.lm.setY(i, -2)
@@ -165,7 +168,7 @@ export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sec
       const normals = normal.array.slice(start * 3, (start + count) * 3)
       const local = new T.Box3().setFromArray(base)
       if (!updates.has(item)) updates.set(item, [])
-      updates.get(item).push((matrix) => {
+      function update(matrix) {
         const transform = matrix ?? translation.makeTranslation(item.x - x, (item.y ?? 0) - y, item.z - z)
         for (let i = 0; i < count; i++) {
           point
@@ -185,16 +188,38 @@ export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sec
         bounds.copy(local).applyMatrix4(transform)
         geometry.boundingBox?.union(bounds)
         geometry.boundingSphere?.union(bounds.getBoundingSphere(sphere))
-      })
+      }
+      // Build only requested copies, using the original local vertices even
+      // when the live mesh has already moved. Rebase just this range's indices.
+      function copy() {
+        const part = new T.BufferGeometry()
+        const index = geometry.index.array.slice(first, first + length)
+        for (let i = 0; i < index.length; i++) index[i] -= start
+        part.setIndex(new T.BufferAttribute(index, 1))
+        part.setAttribute('position', new T.BufferAttribute(base, 3))
+        part.setAttribute('normal', new T.BufferAttribute(normals, 3))
+        for (const name of ['pigment', 'uv']) {
+          const { array, itemSize } = geometry.attributes[name]
+          part.setAttribute(
+            name,
+            new T.BufferAttribute(array.subarray(start * itemSize, (start + count) * itemSize), itemSize),
+          )
+        }
+        return part
+      }
+      updates.get(item).push({ update, copy })
+    }
+    function parts(item) {
+      if (!updates.has(item)) throw Error('Unknown movable object')
+      return updates.get(item)
     }
     function updateTransform(item, matrix) {
-      const changes = updates.get(item)
-      if (!changes) throw Error('Unknown movable object')
-      for (const update of changes) update(matrix)
+      for (const part of parts(item)) part.update(matrix)
     }
     return {
       ...built,
       updateTransform,
+      copyParts: (item) => parts(item).map((part) => part.copy()),
       updatePosition(item) {
         updateTransform(item)
         geometry.boundingBox = null

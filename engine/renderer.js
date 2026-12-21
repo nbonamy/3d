@@ -354,7 +354,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   }
   let shadowTime = -1,
     shadowVersion = -1
-  function render(time, still = false) {
+  function render(time, still = false, copies) {
     if (sky.update()) {
       bakedEnvironment = undefined
       reset()
@@ -453,6 +453,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     if (drops) drops.mesh.visible = drops.mesh.geometry.instanceCount > 0
     draw(null, grade)
     if (drops) drops.mesh.visible = false
+    copies?.render(renderer, camera, main.depthTexture, jitter)
     prev.copy(matrix(camera))
     samples++
   }

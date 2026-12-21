@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { prepareScene } from './renderer.js'
+import { createCopies } from './render/copies.js'
 import { basicScene } from './render/basic.js'
 import { cloudVolume } from './sky.js'
 import { assetURL, readBuffer, resolveAssets } from './assets.js'
@@ -213,12 +214,20 @@ export function createEngine(
       releaseMaps()
       throw error
     }
-    let lastTime = 0
+    let lastTime = 0,
+      copies
+    function setTranslucentCopies(items, options) {
+      if (!copies && !items.length) return
+      if (!scene.model.copyParts) throw TypeError('Translucent copies require createModelBuilder')
+      copies ??= createCopies(scene.model, world)
+      copies.set(items, options)
+    }
     function disposeView() {
+      copies?.dispose()
       scene.dispose()
       releaseMaps()
     }
-    const view = { ...scene, render, dispose: disposeView }
+    const view = { ...scene, render, setTranslucentCopies, dispose: disposeView }
     function simplify(error) {
       basic = true
       scene.dispose()
@@ -242,7 +251,7 @@ export function createEngine(
       // Retry HDR in basic mode, then drop only the failing extension.
       for (;;) {
         try {
-          return scene.render(time, still)
+          return scene.render(time, still, copies)
         } catch (error) {
           if (gl.isContextLost()) return
           if (!(error instanceof ShaderError)) throw error

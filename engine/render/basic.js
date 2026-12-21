@@ -145,9 +145,10 @@ export function basicScene(renderer, world, previous) {
       camera.aspect = width / height
       camera.updateProjectionMatrix()
     },
-    render(time) {
+    render(time, still, copies) {
       uniforms.time.value = time
       renderer.render(scene, camera)
+      copies?.render(renderer, camera)
     },
     setShadowCenter() {},
     setTemporal() {},

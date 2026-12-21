@@ -150,6 +150,21 @@ scene.model.updatePosition(marker)
 scene.moved()
 ```
 
+### Preview a movable object
+
+Use `scene.setTranslucentCopies` to show another pose without changing the model. Each entry takes a key registered with `model.movable` and an absolute Three.js `Matrix4` from the original geometry to the desired pose. The scene copies the matrices at the call. Reuse a key to show it in several places.
+
+```js
+scene.setTranslucentCopies([{ item: marker, matrix: placement }], {
+  opacity: 0.5,
+  color: [0.25, 0.85, 1],
+})
+```
+
+All entries share one layer. Only the nearest visible surface blends with the frame, even where parts overlap. Opaque geometry occludes the layer in both HDR and basic mode. The preview uses vertex colors, cutout textures and simple shading with a tinted rim. It does not contribute to shadows, reflections, lighting or temporal history.
+
+Opacity ranges from 0 to 1 and defaults to 0.5. The optional linear RGB tint defaults to black (no added color). Pass `[]` to clear the layer. The renderer caches each requested part and skips the extra passes while the layer is empty or fully transparent.
+
 ### Outdoor lighting and foliage
 
 Use `rendering.hemisphere` from 0 to 1 to reduce ambient light on surfaces facing the ground. The default is 0. With 0.55, upward normals receive full ambient light, vertical faces 72.5% and undersides 45%. This is especially useful for scenes without baked lighting.
