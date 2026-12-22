@@ -150,6 +150,84 @@ scene.model.updatePosition(marker)
 scene.moved()
 ```
 
+### Skeletal animation
+
+Use `createModelBuilder().skinned(mesh, material)` for a bound Three.js `SkinnedMesh`. It joins the world's merged geometry and shares the normal material, shadow and reflection passes. Both HDR and basic mode deform positions and normals on the GPU.
+
+Load a glTF asset with its own clips and supply an engine material for each mesh. The example uses a neutral matte finish. Run the frame function once per simulation tick.
+
+```js
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { createAnimator, createModelBuilder } from '@nbonamy/3d'
+
+const { scene: actor, animations } = await new GLTFLoader().loadAsync('./character.glb')
+const player = createAnimator(actor, animations)
+const scene = await engine.load({
+  build() {
+    const b = createModelBuilder(64)
+    actor.traverse(mesh => {
+      if (mesh.isSkinnedMesh) b.skinned(mesh, [1, 1, 1, 8])
+    })
+    return b.finish()
+  },
+})
+scene.resize(960, 600)
+scene.camera.position.set(1, 1.4, 4)
+scene.camera.lookAt(0, 1, 0)
+player.play(animations[0].name)
+
+function frame(deltaSeconds, elapsedSeconds) {
+  player.update(deltaSeconds)
+  scene.render(elapsedSeconds)
+}
+```
+
+The application owns the source hierarchy, materials and animation clock. Keep it alive while the world uses it. Position a character by moving its root. Mesh UVs and vertex colors are preserved. Supply a linear `[r, g, b, id]` to tint the colors and select a surface, or omit it to keep a builder geometry's per-vertex `pigment`. Map imported textures through [engine surfaces](#define-surfaces). The renderer uses the bound geometry and skeleton. Morph targets and Three.js material programs are outside this path.
+
+Skins are excluded from the static bake and receive probe lighting. The engine packs their influences once, shares pose matrices between garments with the same skeleton and placement, and updates poses before drawing. Moving bones directly works even with a paused render clock. Set `scene.focus.set(x, y, z)` to track a subject with the HDR lens independently of camera aim. Use `scene.setShadowCenter(x, y, z)` for a moving shadow region.
+
+#### Build a rig in code
+
+List joints parent first, with unique names. Positions are local XYZ offsets and optional quaternions use XYZW order. Bind a source geometry in the rig's rest frame. This copies the geometry and accepts a joint name, a weight dictionary or a function of `(x, y, z, vertexIndex)`. Give each vertex one to four nonnegative weights with a positive sum. The rig normalizes them.
+
+```js
+import { BoxGeometry, Vector3 } from 'three'
+import { createRig, solveTwoBoneIK } from '@nbonamy/3d'
+
+const rig = createRig([
+  { name: 'shoulder', position: [0, 1.5, 0] },
+  { name: 'elbow', parent: 'shoulder', position: [0, -0.4, 0] },
+  { name: 'wrist', parent: 'elbow', position: [0, -0.4, 0] },
+])
+const arm = new BoxGeometry(0.1, 0.8, 0.1, 1, 16, 1).translate(0, 1.1, 0)
+const sleeve = rig.bind(arm, (x, y) => {
+  const upper = Math.max(0, Math.min(1, (y - 1) / 0.2))
+  return { shoulder: upper, elbow: 1 - upper }
+})
+// In build(), register the sleeve with b.skinned(sleeve, [0.2, 0.5, 0.7, 8]).
+const { bone } = rig
+solveTwoBoneIK(bone('shoulder'), bone('elbow'), bone('wrist'),
+  new Vector3(0.4, 1, 0.2), new Vector3(0, 0, -1))
+```
+
+`rig.root` places the character. `rig.bone(name)` returns a Three.js bone for direct posing or attachments. Use `rig.reset()` to restore the joints while retaining root placement. Standard `skinIndex` and `skinWeight` attributes use four components per vertex. Reuse an existing skeleton across meshes, or give each independently animated character its own skeleton.
+
+Call `solveTwoBoneIK(base, hinge, tip, target, pole)` after clip playback to reach for a world-space point. The pole is a world-space point toward which the hinge bends. Use a direct parent-child chain and uniform scale. The solver preserves segment lengths, clamps unreachable targets and returns whether the target was reachable.
+
+#### Control playback
+
+`createAnimator(root, clips = root.animations)` accepts uniquely named Three.js clips. Use separate players for independent poses. All times are in seconds.
+
+| Call | Effect |
+| --- | --- |
+| `player.play(name, { fade, speed, loop, time, sync })` | Select a clip and return its action. Defaults to immediate playback from zero at 1×, looping. Fading back to a clip still fading out preserves its time. Set `loop: false` to hold the final pose. |
+| `player.play('Run', { fade: 0.24, sync: true })` | Match the current phase and keep cycles of different durations aligned during the fade. Use this for clips with matching beats. An explicit `time` overrides the start phase. |
+| `player.update(dt)` | Advance playback and any blend once. Rendering is independent, so drawing multiple views cannot advance the pose. |
+| `player.paused = true` | Freeze the clock. Set to `false` to resume. |
+| `player.seek(t)` | Finish any blend and evaluate the current clip immediately, even while paused. Time is clamped to the clip. |
+| `player.current`, `player.mixer` | Access the Three.js action and animation mixer. |
+| `player.stop()`, `player.dispose()` | Stop and restore the original pose. Dispose also releases mixer bindings. |
+
 ### Preview a movable object
 
 Use `scene.setTranslucentCopies` to show another pose without changing the model. Each entry takes a key registered with `model.movable` and an absolute Three.js `Matrix4` from the original geometry to the desired pose. The scene copies the matrices at the call. Reuse a key to show it in several places.
@@ -159,6 +237,15 @@ scene.setTranslucentCopies([{ item: marker, matrix: placement }], {
   opacity: 0.5,
   color: [0.25, 0.85, 1],
 })
+```
+
+For an independently posed preview, pass a bound mesh directly and animate its own skeleton. Leave preview-only meshes out of the opaque model. Reuse the mesh across frames. The optional `material` works like `b.skinned`, and the optional `matrix` adds placement after posing.
+
+```js
+scene.setTranslucentCopies([
+  { mesh: replayBody, material: [1, 1, 1, 8] },
+  { item: marker, matrix: placement },
+], { opacity: 0.4, color: [0.25, 0.85, 1] })
 ```
 
 All entries share one layer. Only the nearest visible surface blends with the frame, even where parts overlap. Opaque geometry occludes the layer in both HDR and basic mode. The preview uses vertex colors, cutout textures and simple shading with a tinted rim. It does not contribute to shadows, reflections, lighting or temporal history.

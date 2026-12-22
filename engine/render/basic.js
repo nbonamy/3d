@@ -39,6 +39,7 @@ export function basicScene(renderer, world, previous) {
   const lamps = (power) => (power?.length ? power.reduce((a, b) => a + b, 0) / power.length : 0)
   const uniforms = {
     ...world.surfaces.uniforms,
+    ...model.skinning?.uniforms,
     groundTransform: old?.groundTransform ?? { value: new Matrix4() },
     cutoutMap: { value: world.cutoutMap },
     motionBlur: old?.motionBlur ?? { value: 0 },
@@ -98,6 +99,7 @@ export function basicScene(renderer, world, previous) {
     side: DoubleSide,
     defines: {
       ...world.surfaces.defines,
+      BONE_PALETTE: !!model.skinning,
       SECTION_TRANSFORM: 1,
       FINISHES: !!rendering.materials,
       ...materialDefines(rendering.materials?.types),
@@ -125,6 +127,7 @@ export function basicScene(renderer, world, previous) {
     renderer,
     model,
     camera,
+    focus: previous?.focus ?? world.focus.clone(),
     uniforms,
     waves: undefined,
     environment: {

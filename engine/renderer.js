@@ -58,6 +58,8 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   grid.minFilter = grid.magFilter = T.LinearFilter
   grid.needsUpdate = true
   const camera = sceneCamera(options.camera)
+  // Keep the lens on a moving subject without shifting the world or its probe.
+  const focus = world.focus.clone()
   const mirrorCam = water ? camera.clone() : null
   const light = new T.OrthographicCamera(
     -shadowRadius,
@@ -149,7 +151,11 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     fogImage: u(fog.texture),
   }
   const model = world.build()
-  const { geometry } = model
+  const { geometry, skinning } = model
+  if (skinning) {
+    defines.BONE_PALETTE = 1
+    Object.assign(uniforms, skinning.uniforms)
+  }
   bindDetail(geometry, defines)
   const mesh = new T.Mesh(
     geometry,
@@ -353,6 +359,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     return value
   }
   let shadowTime = -1,
+    shadowPose,
     shadowVersion = -1
   function render(time, still = false, copies) {
     if (sky.update()) {
@@ -372,14 +379,15 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
       camera.projectionMatrix.elements[9] += jitter.y
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
     }
-    uniforms.focus.value = camera.position.distanceTo(world.focus)
+    uniforms.focus.value = camera.position.distanceTo(focus)
     uniforms.time.value = time
     camera.updateMatrixWorld()
     if (glass) glass.visible = false
     if (sprites) sprites.mesh.visible = false
     motes.visible = false
     if (pool) pool.visible = false
-    if (time !== shadowTime || shadowVersion !== geometry.attributes.position.version) {
+    if (time !== shadowTime || shadowVersion !== geometry.attributes.position.version || shadowPose !== skinning?.version) {
+      shadowPose = skinning?.version
       shadowVersion = geometry.attributes.position.version
       cast()
       shadowTime = time
@@ -499,6 +507,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     setSprites: sprites?.setSprites,
     setLensDrops: drops?.setLensDrops,
     camera,
+    focus,
     uniforms,
     resize,
     render,

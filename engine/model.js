@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { createBuilder, rng } from './geometry.js'
+import { appendSkins } from './skinning.js'
 
 const half = Math.PI / 2
 // The top bits identify removable wall/ceiling sections in the cutaway pass.
@@ -11,6 +12,7 @@ export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sec
     extras = []
   const { add } = builder
   const ranges = []
+  const skins = []
   let vertices = 0,
     indices = 0
   let xf = new T.Matrix4(),
@@ -58,6 +60,22 @@ export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sec
       ranges.push({ item, start, count: vertices - start, first, length: indices - first })
     })
   }
+  function pigment(material) {
+    if (material[3] >= sectionStride || material[3] < 0) throw RangeError('Material outside section stride')
+    return part
+      ? [material[0], material[1], material[2], material[3] + sectionStride * part]
+      : material
+  }
+  function skinned(mesh, material) {
+    if (!mesh?.isSkinnedMesh || !mesh.skeleton?.bones?.length) throw TypeError('Expected a bound SkinnedMesh')
+    if (material == null) {
+      if (mesh.geometry.attributes.pigment?.itemSize !== 4)
+        throw TypeError('Supply a skin material or geometry with vec4 pigment')
+    } else if (material.length !== 4 || !material.every(Number.isFinite) || !Number.isSafeInteger(material[3])) {
+      throw TypeError('Expected a skin material [r, g, b, id]')
+    }
+    skins.push({ mesh, frame: xf, material: material && pigment(material), part, sectionStride })
+  }
   function emit(g, material, density = 0) {
     vertices += g.attributes.position.count
     if (!g.index) g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i))
@@ -65,11 +83,7 @@ export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sec
     if (!g.attributes.uv)
       g.setAttribute('uv', new T.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2))
     if (!g.attributes.normal) g.computeVertexNormals()
-    if (material[3] >= sectionStride || material[3] < 0) throw RangeError('Material outside section stride')
-    const pigment = part
-      ? [material[0], material[1], material[2], material[3] + sectionStride * part]
-      : material
-    add(g.applyMatrix4(xf), pigment, decor ? 0 : density)
+    add(g.applyMatrix4(xf), pigment(material), decor ? 0 : density)
   }
   function place(g, x, y, z, mat, rotation, density = 0) {
     if (rotation) g.applyMatrix4(new T.Matrix4().makeRotationFromEuler(new T.Euler(...rotation, 'YXZ')))
@@ -151,8 +165,10 @@ export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sec
     builder.endStatic()
     decor = true
     for (const fn of extras) fn()
+    const bind = skins.length ? appendSkins(builder, skins, vertices) : null
     const built = builder.finish()
     const { geometry } = built
+    if (bind) built.skinning = bind(geometry)
     const { position, normal } = geometry.attributes
     const updates = new Map()
     const point = new T.Vector3(),
@@ -231,6 +247,7 @@ export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sec
     group,
     section,
     movable,
+    skinned,
     detail,
     emit,
     box,

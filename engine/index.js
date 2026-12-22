@@ -9,6 +9,9 @@ import { sceneOptions, ambientSample } from './world.js'
 
 export { createBuilder } from './geometry.js'
 export { createModelBuilder } from './model.js'
+export { createRig } from './rig.js'
+export { createAnimator } from './animation.js'
+export { solveTwoBoneIK } from './ik.js'
 export { createSunPath } from './solar.js'
 export { daylight, lightWeights } from './daylight.js'
 
@@ -248,6 +251,7 @@ export function createEngine(
       lastTime = time
       const gl = renderer.getContext()
       if (gl.isContextLost()) return
+      scene.model.skinning?.update()
       // Retry HDR in basic mode, then drop only the failing extension.
       for (;;) {
         try {
