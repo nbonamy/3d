@@ -31,6 +31,7 @@ const finishes = [
   'tintedGlass',
   ...terrainNames,
   'clearcoat',
+  'metallicPaint',
   'led',
   'cutout',
 ]

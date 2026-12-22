@@ -2,7 +2,15 @@ export default function finishes(cases) {
   return /* glsl */ `
 void baseFinish(vec2 uv, float kind, inout vec3 n, inout vec3 diffuse, inout vec3 f0, inout float rough, inout float reflection, inout bool coated,float drainage,inout vec3 emitted){
     ${cases}
-    if(kind==MAT_CLEARCOAT){
+    if(kind==MAT_METALLICPAINT){
+        // Pigmented metallic base beneath a smooth dielectric top coat.
+        // Keep a diffuse component so paint remains readable without reflections.
+        n=normalize(N)*(gl_FrontFacing?1.:-1.);
+        diffuse=mat.rgb*.72;
+        f0=vec3(.055)+mat.rgb*.30;
+        rough=.21;
+        coated=true;
+    }else if(kind==MAT_CLEARCOAT){
         diffuse=mat.rgb;
         f0=vec3(.075)+mat.rgb*.08;
         rough=.145;

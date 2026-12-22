@@ -42,7 +42,17 @@ vec4 probe(vec3 p){
 vec3 shadowUV(vec3 p){
     return (lightMatrix*vec4(p,1.)).xyz*.5+.5;
 }
+float shadowLight(vec3 p){
+#ifdef NO_SHADOWS
+    return 1.;
+#else
+    return texture(shadowAtlas,shadowUV(p));
+#endif
+}
 float visible(vec3 p,vec3 n){
+#ifdef NO_SHADOWS
+    return 1.;
+#else
     vec3 uv=shadowUV(p+.014*n);
     uv.z-=.00018;
     vec2 radius=vec2(2.9)/vec2(textureSize(shadowAtlas,0));
@@ -55,6 +65,7 @@ float visible(vec3 p,vec3 n){
     vec3 edge=abs(uv*2.-1.);
     float fade=smoothstep(.83,1.,max(max(edge.x,edge.y),edge.z));
     return mix(s/9.,1.,fade*shadowFade);
+#endif
 }
 
 uniform sampler2D skyMap;

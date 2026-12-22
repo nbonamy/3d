@@ -7,7 +7,7 @@ void main(){
     vec3 p=position+vec3(.14*sin(phase+time*.27),.18*sin(phase+time*.31),.21*cos(phase+time*.22));
     p.y=dustRange.x+mod(p.y-dustRange.x-time*.041,dustRange.y);
     vec4 eye=viewMatrix*vec4(p,1.);
-    float light=texture(shadowAtlas,shadowUV(p));
+    float light=shadowLight(p);
     float fade=smoothstep(.45,2.1,-eye.z)*(1.-smoothstep(10.,21.,-eye.z));
     float glow=1./(.29+dot(p-core,p-core));
     tint=dustIntensity*fade*(.16+.84*pow(.5+.5*sin(phase*3.+time*.8),2.))*(light*sunlight*.31+bulb*.71*glow);
