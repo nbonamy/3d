@@ -88,7 +88,9 @@ export function programs(world, lamps, layers, contacts) {
   const air = weatherCode(r.weather)
   const filters = lightingCode(r.lighting, circuitCount)
   const details = surfaceCode(r, circuitCount)
-  const common = (r.tintBounce ? '#define TINT_BOUNCE\n' : '') + base + '\n'
+  const common = (r.tintBounce ? '#define TINT_BOUNCE\n' : '') +
+    (r.shadow === false ? '#define NO_SHADOWS\n' : '') +
+    (r.environmentReflections === false ? '#define NO_ENVIRONMENT_REFLECTIONS\n' : '') + base + '\n'
   const useWeather = !!r.weather?.particles
   const defines = {
     ...world.surfaces.defines,

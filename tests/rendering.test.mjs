@@ -96,6 +96,22 @@ test('public entry point works in Node without a DOM or shader loader', () => {
   assert.throws(() => sceneOptions({ build() {}, rendering: { responses: {} } }), /bake/)
 })
 
+test('HDR shadow and environment switches preserve finishes and direct lighting', () => {
+  const raw={build(){},rendering:{shadow:false,environmentReflections:false,reflections:false,occlusion:{strength:0},materials:{types:{clearcoat:27,tintedGlass:30}}}}
+  const reduced=programs(sceneOptions(raw),[])
+  assert.match(reduced.common, /#define NO_SHADOWS/)
+  assert.match(reduced.common, /#define NO_ENVIRONMENT_REFLECTIONS/)
+  assert.equal(reduced.defines.HAS_TINTED_GLASS,1)
+  assert.equal(reduced.defines.MAT_CLEARCOAT,'27.')
+  assert.equal(reduced.uniforms.aoStrength.value,0)
+  assert.match(reduced.fragment,/fixtureLight/)
+  const full=programs(sceneOptions({build(){}}),[])
+  assert.doesNotMatch(full.common,/#define NO_SHADOWS|#define NO_ENVIRONMENT_REFLECTIONS/)
+  // The existing screen-space-only switch must not disable the probe.
+  const ssrOnly=programs(sceneOptions({build(){},rendering:{reflections:false}}),[])
+  assert.doesNotMatch(ssrOnly.common,/#define NO_ENVIRONMENT_REFLECTIONS/)
+})
+
 test('batched models pack section codes and translate every segment of a movable item', () => {
   const kit = createModelBuilder(64, { sectionStride: 16, seed: 1 })
   const item = { x: 0, y: 0, z: 0 }

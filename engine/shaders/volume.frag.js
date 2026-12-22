@@ -14,7 +14,7 @@ void main(){
     for(int i=0;i<steps;i++){
         float t=segment.x+(float(i)+jitter)*spacing;
         vec3 p=eye+ray*t;
-        float light=texture(shadowAtlas,shadowUV(p));
+        float light=shadowLight(p);
         vec3 sky=decodeGI(probe(p));
         vec3 delta=core-p;
         float r2=dot(delta,delta);

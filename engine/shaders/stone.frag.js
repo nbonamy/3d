@@ -143,6 +143,7 @@ void main(){
     vec3 c=diffuse*gi*contact;
     c+=sunScale(P)*sunlight*visible(P,normalize(N))*brdf(n,v,sun,diffuse,f0,rough);
     c+=fixtureLight(P,n,v,diffuse,f0,rough)*mix(1.,contact,contactStrength);
+#ifndef NO_ENVIRONMENT_REFLECTIONS
     if(pass!=2 && (isMetal>.5 || wet>.01 || wood || enamel)){
         vec3 ray=reflect(-v,n);
         vec3 env=textureLod(radiance,ray,rough*6.5).rgb;
@@ -164,6 +165,11 @@ void main(){
 #endif
         c+=env*fresnel(f0,max(dot(n,v),.0))*(1.-rough*.63)*(wood?.61:enamel?.89:max(isMetal,wet*.6));
     }
+#else
+    // Broad ambient illumination keeps metal readable without capturing
+    // or sampling a reflected image of the scene.
+    c+=gi*f0*isMetal*.25;
+#endif
 #ifdef FINISHES
     c=finishLight(c+emitted,kind,v,n,rough,porcelain);
 #endif

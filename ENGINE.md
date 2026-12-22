@@ -53,7 +53,7 @@ Put optional passes and surface choices in `world.rendering`. The engine compose
 | Option | Use |
 | --- | --- |
 | `camera` | Set `fov` in degrees and `near` and `far` in metres. Both water and reflective surfaces use the same depth range. |
-| `shadow`, `occlusion` | Choose shadow `size`, light `distance` and clip planes. Set `occlusion.temporal` to rotate samples across frames, or set `strength` to zero to disable darkening. |
+| `shadow`, `occlusion` | Choose shadow `size`, light `distance` and clip planes. Set `shadow: false` to skip shadow-map allocation, rendering and sampling while retaining the HDR lighting/material pipeline. Set `occlusion.temporal` to rotate samples across frames, or set `strength` to zero to disable darkening. |
 | [`materials`](engine/render/surfaces.js) | Define [surfaces](#define-surfaces) by their properties or bind presets to local IDs with `types`, for example `{ paint: 8, hardwood: 10, steel: 12 }`. |
 | [`sections`](engine/render/sections.js) | Pack groups with a `stride`. Set `hidden`, `overviewOnly`, `scenery`, material IDs in `nonCasters` and camera-dependent wall visibility. Each `overview.levels` entry can hide sections, clip geometry, define a floor opening or place a backdrop. Call `scene.setLevel(1)` for the first level. |
 | [`lighting`](engine/render/lights.js) | Define circuits, ordered regions, fixtures, vertical boundaries, transition volumes, portals, light spill and shield planes. `fixtures.lights` follows the order of `world.lighting.lamps`. |
@@ -87,6 +87,7 @@ world.rendering = {
 - `projection` defaults to mesh `uv`. Use `xz` for a horizontal world projection or `triplanar` to blend three projections on curved and steep surfaces. `tileSize` sets the repeat interval in UV units or world metres and defaults to 1.
 - `relief` scales luminance into bump height in metres and defaults to 0. `roughness` runs from smooth (0) to rough (1) and defaults to 0.65.
 - `reflection` controls reflection strength from 0 (default) to 1 in HDR. The environment probe supplies offscreen reflections. Set `rendering.reflections` to `false` to skip screen-space tracing, or configure the trace distance in metres, ripple strength and optional highlight scattering with `{ distance: 23, ripple: 1, scatter: true }`.
+- Set `rendering.environmentReflections: false` to also skip the cubemap allocation/capture and reflected scene images in standard opaque materials and tinted glass. This preserves direct highlights, diffuse lighting, sky, textures and transparent glass. Combine it with `reflections: false` for an inexpensive HDR scene without either reflection path. Custom HDR shaders can honor `NO_ENVIRONMENT_REFLECTIONS`; planar mirror/water effects and baked visibility are independent.
 - `emission` adds a glow in both rendering modes. Set a nonnegative multiplier such as `{ id: 31, texture: 'signs', emission: 2 }`. The renderer multiplies the linear texture color by the mesh tint, texture alpha and emission strength. Alpha controls brightness while the surface stays opaque. Without a texture the entire surface emits its tint. The default is 0. Use fixtures to illuminate nearby objects.
 
 ### Customize surface shading
@@ -303,6 +304,7 @@ Choose local IDs for optional presets in `rendering.materials.types`. Supply pat
 
 | Finish | Configuration |
 | --- | --- |
+| `metallicPaint` | A pigmented metallic base with a smooth top coat, tinted highlights and retained diffuse shading. Add a `materials.layers` entry with `flakes` for fine metallic grain. Uses environment reflections when enabled, without requiring screen-space reflections. |
 | `wetAsphalt`, `roadPaint` | Enable `rendering.asphalt = { tileSize: 4, wetness: 1, relief: 1 }`. Both materials use the same aggregate. Paint takes its tint from the model with a worn finish and weaker reflections. The optional linear `textures.asphalt` PNG packs height in red, roughness in green and albedo in blue (0.5 neutral). Keep alpha opaque. |
 | `snow`, `ice`, `cliff` | Set `textures.snow`, `textures.ice` or `textures.cliff` to a tileable sRGB image. Luminance drives relief and RGB multiplies the model tint. Ice and rough cliffs use triplanar mapping to keep detail on steep faces. Snow projects onto the XZ plane. Each material accepts `tileSize` in metres and a `relief` multiplier, e.g. `rendering.cliff = { tileSize: 8, relief: 1 }`. Default tile sizes are 4 m for snow, 6 m for ice and 8 m for cliffs. Relief defaults to 1. |
 | `tintedGlass` | Use single panes with a uniform material ID per triangle. HDR blends reflected light and the view through the tint. `rendering.glassOpacity` defaults to 0.45. Basic mode keeps the opaque tint. |

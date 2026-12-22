@@ -40,6 +40,8 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   const { probes, atlasSize, lighting, environment, water, rendering: options = {} } = world
   const { sun, sunlight, core = world.focus, lamps = [], shadowRadius, shadowCenter } = lighting
   const { shadow: shadows = {}, weather } = options
+  const shadowsEnabled = shadows !== false
+  const environmentReflections = options.environmentReflections !== false
   const dust = weather?.particles ?? world.dust ?? { min: [0, 0, 0], size: [1, 1, 1], count: 0 }
   let temporalAA = options.temporal !== false
   const jitter = new T.Vector2()
@@ -76,10 +78,13 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     .add(center)
   light.lookAt(center)
   const size = Math.min(renderer.capabilities.maxTextureSize, shadows.size ?? 3072)
-  const shadow = new T.WebGLRenderTarget(size, size)
-  const z = (shadow.depthTexture = new T.DepthTexture(size, size))
-  z.compareFunction = T.LessEqualCompare
-  z.minFilter = z.magFilter = T.LinearFilter
+  const shadow = shadowsEnabled ? new T.WebGLRenderTarget(size, size) : null
+  const z = shadowsEnabled ? new T.DepthTexture(size, size) : null
+  if (shadow) {
+    shadow.depthTexture = z
+    z.compareFunction = T.LessEqualCompare
+    z.minFilter = z.magFilter = T.LinearFilter
+  }
   const scene = new T.Scene()
   const mirror = water ? hdr(true) : null,
     main = hdr(true),
@@ -87,13 +92,13 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     combined = hdr()
   const sprites =
     options.sprites && createSprites(options.sprites, world.spriteMap, sharp && main.depthTexture, jitter)
-  const env = new T.WebGLCubeRenderTarget(environment.resolution ?? 256, {
+  const env = environmentReflections ? new T.WebGLCubeRenderTarget(environment.resolution ?? 256, {
     type: T.HalfFloatType,
     generateMipmaps: true,
     minFilter: T.LinearMipmapLinearFilter,
-  })
-  const capture = new T.CubeCamera(environment.near ?? 0.08, environment.far ?? 70, env)
-  capture.position.copy(environment.center)
+  }) : null
+  const capture = env ? new T.CubeCamera(environment.near ?? 0.08, environment.far ?? 70, env) : null
+  capture?.position.copy(environment.center)
   const uniforms = {
     ...pipeline.uniforms,
     clipRange: u(new T.Vector2(camera.near, camera.far)),
@@ -310,11 +315,13 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     reset()
   }
   function setShadowCenter(x, y, z) {
+    if (!shadowsEnabled) return
     center.set(x, y, z)
     uniforms.shadowFade.value = 1
     updateLight()
   }
   function updateLight() {
+    if (!shadowsEnabled) return
     light.position
       .copy(uniforms.sun.value)
       .multiplyScalar(shadows.distance ?? 31)
@@ -386,13 +393,13 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     if (sprites) sprites.mesh.visible = false
     motes.visible = false
     if (pool) pool.visible = false
-    if (time !== shadowTime || shadowVersion !== geometry.attributes.position.version || shadowPose !== skinning?.version) {
+    if (shadow && (time !== shadowTime || shadowVersion !== geometry.attributes.position.version || shadowPose !== skinning?.version)) {
       shadowPose = skinning?.version
       shadowVersion = geometry.attributes.position.version
       cast()
       shadowTime = time
     }
-    if (bakedEnvironment !== uniforms.bounce.value) updateEnvironment()
+    if (capture && bakedEnvironment !== uniforms.bounce.value) updateEnvironment()
     mirrors?.render()
     if (pool) {
       mirrorCam.copy(camera)
