@@ -73,7 +73,9 @@ export function createAnimator(root, clips = root.animations) {
       transition = null
       current.setEffectiveWeight(1)
     }
-    current.paused = false
+    // Three skips unchanged keys, which would leave the previous frame's IK
+    // in the pose. Rebind the same action to restore just its keyed properties.
+    current.stop().play()
     current.time = Math.min(time, current.getClip().duration)
     evaluate(0)
   }

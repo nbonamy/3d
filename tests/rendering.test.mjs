@@ -131,6 +131,10 @@ test('batched models pack section codes and translate every segment of a movable
   Object.assign(item, { x: 2, y: 1, z: -4 })
   built.updatePosition(item)
   assert.equal(built.geometry.boundingSphere, null)
+  built.geometry.computeBoundingSphere()
+  const bounds = built.geometry.boundingSphere
+  built.updatePosition(item)
+  assert.equal(built.geometry.boundingSphere, bounds)
   for (let i = 0; i < position.count; i++)
     assert.deepEqual(
       [
@@ -244,8 +248,99 @@ test('rigid motion updates only the selected vertices and normals from the origi
   assert.throws(() => model.updateTransform({}, m), /unknown/i)
 })
 
+test('movable buffers match Three.js float for float across repeated transforms', () => {
+  const b = createModelBuilder(32)
+  const item = {}
+  b.movable(item, () => b.oval(0.7, -0.3, 0.1, 0.2, 1.4, 0.8, [1, 0, 0, 8]))
+  const model = b.finish()
+  const { position, normal } = model.geometry.attributes
+  const points = position.clone(), directions = normal.clone()
+  const projective = new Matrix4().makeRotationY(1.7).setPosition(5, -12, Math.PI)
+  projective.elements[3] = 0.15
+  projective.elements[7] = -0.07
+  for (const matrix of [projective, new Matrix4().makeScale(0, 0, 0), new Matrix4()]) {
+    model.updateTransform(item, matrix)
+    const p = points.clone(), n = directions.clone()
+    p.applyMatrix4(matrix)
+    n.transformDirection(matrix)
+    assert.deepEqual(position.array, p.array)
+    assert.deepEqual(normal.array, n.array)
+  }
+})
+
+test('repeating a pose skips uploads without hiding direct geometry edits', () => {
+  const b = createModelBuilder(32)
+  const item = {}, other = {}
+  for (const id of [item, other]) b.box(0, 0, 0, 1, 1, 1, [1, 1, 1, 8])
+  for (const id of [item, other]) b.movable(id, () => b.box(0, 0, 0, 1, 1, 1, [1, 1, 1, 8]))
+  const model = b.finish()
+  const { position, normal, spin, edge } = model.geometry.attributes
+  assert.equal(spin, undefined)
+  assert.equal(edge, undefined)
+  const pose = new Matrix4().makeTranslation(3, 0, 0)
+  model.updateTransform(item, pose)
+  model.updateTransform(other, pose)
+  const versions = () => [position.version, normal.version, model.movableRanges(item)[0].version]
+  const recorded = versions()
+  model.updateTransform(item, pose.clone())
+  assert.deepEqual(versions(), recorded)
+  const original = position.getX(48)
+  position.setX(48, 42)
+  position.needsUpdate = true
+  model.updateTransform(item, pose)
+  assert.equal(position.getX(48), original)
+  pose.setPosition(5, 0, 0)
+  model.updateTransform(item, pose)
+  assert.equal(position.getX(48), original + 2)
+})
+
+test('GPU rigid poses preserve local buffers, copy coordinates, bounds and CPU picking', () => {
+  const b = createModelBuilder(32, { gpuTransforms: true })
+  const item = { x: 0, z: 0 }
+  for (const x of [-1, 1]) b.movable(item, () => b.box(x, 0, 0, 1, 1, 1, [1, 0, 0, 8]))
+  const model = b.finish()
+  const { position, normal } = model.geometry.attributes
+  const local = position.clone()
+  const matrix = new Matrix4().makeRotationZ(0.7).setPosition(200, 1, 0)
+  model.updateTransform(item, matrix)
+  const version = model.rigid.version
+  model.updateTransform(item, matrix)
+  assert.equal(model.rigid.version, version)
+  assert.equal(position.version + normal.version, 0)
+  assert.deepEqual(position.array, local.array)
+  const expected = local.clone().applyMatrix4(matrix)
+  assert.deepEqual(model.rigid.pickGeometry().attributes.position.array, expected.array)
+  for (let i = 0; i < position.count; i++)
+    assert.ok(model.geometry.boundingSphere.containsPoint(new Vector3().fromBufferAttribute(expected, i)))
+  assert.deepEqual(model.copyParts(item)[0].attributes.position.array, local.array.slice(0, 72))
+  item.x = 1
+  model.updatePosition(item)
+  assert.equal(model.rigid.pickGeometry().attributes.position.getX(0), local.getX(0) + 1)
+  assert.ok(model.rigid.version > version)
+})
+
+test('shader generators omit unbound presets and preserve finishes that need the substrate', () => {
+  const load = (materials, options = {}) =>
+    programs(sceneOptions({ build() {}, rendering: { materials, ...options } }), [])
+  const bare = load({ types: { paint: 11 }, surfaces: [{ id: 12 }] })
+  assert.doesNotMatch(bare.fragment, /float brushing=|float quartz=|float filament=|vec3 muslin=|float grout=/)
+  assert.match(bare.fragment, /kind==MAT_PAINT/)
+  assert.match(bare.fragment, /independentFinish\(float kind\)\{return \(kind==11\.\|\|kind==12\.\)/)
+  const full = load({ types: { steel: 11, quartz: 12, rug: 13, snow: 14, ice: 15 } })
+  assert.match(full.fragment, /float brushing=/)
+  assert.match(full.fragment, /float quartz=/)
+  assert.match(full.fragment, /independentFinish\(float kind\)\{return \(kind==11\.\|\|kind==15\.\)/)
+  assert.equal(load({ types: { led: 22 } }).defines.HAS_CUTOUT, false)
+})
+
 test('road and motion settings reject invalid units before allocating render targets', () => {
   for (const rendering of [
+    { renderScale: 0 },
+    { renderScale: Infinity },
+    { occlusion: { scale: 0.1 } },
+    { reflections: { scale: 2 } },
+    { volumetrics: { steps: 0 } },
+    { shadow: { secondarySamples: 4 } },
     { asphalt: { tileSize: 0 } },
     { asphalt: { wetness: 2 } },
     { asphalt: { relief: -1 } },
@@ -334,6 +429,8 @@ test('custom surfaces reject duplicate bindings, unsafe projections and invalid 
     { reflection: -1 },
     { emission: -1 },
     { emission: Infinity },
+    { texture: 'fabric', alphaMode: 'invalid' },
+    { alphaMode: 'blend' },
     { texture: 2 },
   ])
     assert.throws(() => load({ id: 9, ...settings }), /surface/i)

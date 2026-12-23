@@ -8,11 +8,12 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "test": "node --test tests/*.test.mjs",
+    "benchmark": "node tests/performance.mjs",
     "capture": "node tests/capture.mjs",
     "pack": "npm run build && node tools/single.mjs",
     "posters": "node tools/posters.mjs",
     "gallery": "node tests/gallery-browser.mjs",
-    "smoke": "node tests/progress-browser.mjs && node tests/options-browser.mjs && node tests/materials-browser.mjs && node tests/motion-browser.mjs && node tests/copies-browser.mjs && node tests/skinning-browser.mjs && node tests/spray-browser.mjs && node tests/outdoor-browser.mjs && node tests/compatibility-browser.mjs && node tests/smoke.mjs && node tests/water-browser.mjs && node tests/music-browser.mjs && node tests/scenes-browser.mjs && node tests/sky-browser.mjs",
+    "smoke": "node tests/progress-browser.mjs && node tests/fps-browser.mjs && node tests/static-cache-browser.mjs && node tests/pipeline-browser.mjs && node tests/options-browser.mjs && node tests/materials-browser.mjs && node tests/motion-browser.mjs && node tests/copies-browser.mjs && node tests/skinning-browser.mjs && node tests/spray-browser.mjs && node tests/outdoor-browser.mjs && node tests/compatibility-browser.mjs && node tests/smoke.mjs && node tests/water-browser.mjs && node tests/music-browser.mjs && node tests/scenes-browser.mjs && node tests/sky-browser.mjs",
     "tour": "node tools/tour.mjs"
   },
   "dependencies": {

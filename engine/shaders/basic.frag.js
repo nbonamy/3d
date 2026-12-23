@@ -4,6 +4,9 @@ in vec2 coord;
 in vec3 mat;
 flat in float materialCode;
 uniform sampler2D contacts;
+#ifdef RECEIVER_PATCH
+uniform sampler2D receiverDepth,receiverColor;
+#endif
 uniform vec4 contactUV;
 uniform vec3 sun,skyTint,core;
 uniform float exposure,lampsOn,hazeDensity,time;
@@ -12,13 +15,35 @@ out vec4 color;
 `
 
 export default /* glsl */ `
+#ifdef STATIC_CACHE
+// The opaque cache has one free byte. Spread consecutive IDs apart so a
+// mixed MSAA edge normally retains the captured colour of both surfaces.
+float receiverTag(){return mod(round(materialOf(materialCode))*31.,255.)/255.;}
+#endif
 vec4 basicOutput(vec3 rgb){
     rgb=mix(haze,rgb,exp(-hazeDensity*distance(cameraPosition,P)));
     rgb*=exposure;
-    return linearToOutputTexel(vec4(rgb/(1.+.36*rgb),1.));
+    float alpha=1.;
+#ifdef STATIC_CACHE
+    if(capturingStatic)alpha=receiverTag();
+#endif
+#ifdef BLEND_PASS
+    alpha=surfaceCoverage(materialOf(materialCode));
+#endif
+    return displayTexel(vec4(rgb/(1.+.36*rgb),alpha));
 }
 void main(){
+#ifdef RECEIVER_PATCH
+    // Re-shade only the visible surface. Allow for depth quantization and
+    // subpixel MSAA coverage on slopes, while rejecting gaps and occluders.
+    ivec2 pixel=ivec2(gl_FragCoord.xy);
+    float z=texelFetch(receiverDepth,pixel,0).r;
+    float tag=texelFetch(receiverColor,pixel,0).a;
+    if(z>=1.||abs(gl_FragCoord.z-z)>.5*fwidth(gl_FragCoord.z)+.0000003||abs(tag-receiverTag())>.5/255.)discard;
+#endif
+#ifdef FLOOR_OPENINGS
     if(isOverview()&&!visibleThroughFloor(P))discard;
+#endif
     vec3 n=normalize(N)*(gl_FrontFacing?1.:-1.);
     float kind=materialOf(materialCode);
     vec3 eye=normalize(cameraPosition-P);
@@ -39,7 +64,7 @@ void main(){
     bool coated=false;
     if(!sceneryPart(sectionOf(materialCode)))finishMaterial(uv,kind,n,albedo,f0,rough,reflection,coated,emitted);
 #endif
-#ifdef HAS_CUTOUT
+#if defined(HAS_CUTOUT) && !defined(SOLID_BATCH)
     if(kind==MAT_CUTOUT){
         vec4 texel=texture(cutoutMap,coord);
         if(texel.a<.45)discard;

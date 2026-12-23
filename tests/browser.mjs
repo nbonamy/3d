@@ -1,4 +1,4 @@
-import { chromium } from 'playwright'
+import { chromium, webkit } from 'playwright'
 import { pathToFileURL } from 'node:url'
 
 export const local = pathToFileURL('Heliostat.html').href
@@ -7,7 +7,7 @@ export const flags =
     ? ['--use-gl=angle', '--use-angle=metal', '--enable-gpu']
     : ['--enable-unsafe-swiftshader']
 export async function launch(width, height) {
-  const browser = await chromium.launch({ args: flags })
+  const browser = process.env.WEBKIT === '1' ? await webkit.launch() : await chromium.launch({ args: flags })
   const page = await browser.newPage({ viewport: { width, height } })
   const errors = []
   page.on('console', (m) => {

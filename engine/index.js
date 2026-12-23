@@ -2,6 +2,7 @@ import * as T from 'three'
 import { prepareScene } from './renderer.js'
 import { createCopies } from './render/copies.js'
 import { basicScene } from './render/basic.js'
+import { trackFPS } from './fps.js'
 import { cloudVolume } from './sky.js'
 import { assetURL, readBuffer, resolveAssets } from './assets.js'
 import { lightLayers } from './layers.js'
@@ -39,6 +40,7 @@ function textureLibrary() {
           map.wrapT = panorama ? T.ClampToEdgeWrapping : T.RepeatWrapping
           map.anisotropy = 4
           map.needsUpdate = true
+          entry.map = map
           return map
         }),
       }
@@ -58,18 +60,26 @@ function textureLibrary() {
       },
     }
   }
-  return acquire
+  function resetMaps() {
+    // Keep decoded images and pending requests, release context-local handles.
+    for (const entry of cache.values()) entry.map?.dispose()
+  }
+  return { acquire, resetMaps }
 }
 const stoneNeutral = [195, 195, 195, 255],
   metalNeutral = [124, 87, 60, 255]
 
 class ShaderError extends Error {}
 
+function validateMode(mode) {
+  if (mode !== 'auto' && mode !== 'basic') throw RangeError('Expected auto or basic rendering')
+}
+
 export function createEngine(
   canvas,
   { assetBase = './', textures = {}, embedded = {}, rendererOptions = {}, mode = 'auto' } = {},
 ) {
-  if (mode !== 'auto' && mode !== 'basic') throw RangeError('Expected auto or basic rendering')
+  validateMode(mode)
   function createRenderer() {
     const renderer = new T.WebGLRenderer({
       canvas,
@@ -92,18 +102,23 @@ export function createEngine(
   function disposeRenderer() {
     canvas.removeEventListener('webglcontextlost', lost)
     canvas.removeEventListener('webglcontextrestored', restored)
+    // The canvas retains its context. Clear 2D unpack flags before the next
+    // renderer allocates its placeholder 3D textures on that same context.
+    renderer.resetState()
     renderer.dispose()
   }
   let renderer = createRenderer()
-  let basic = mode === 'basic' || !renderer.extensions.has('EXT_color_buffer_float')
-  const acquire = textureLibrary()
+  const fps = trackFPS(canvas)
+  // Only a capability or runtime failure disables HDR across loads.
+  let hdrUnavailable = !renderer.extensions.has('EXT_color_buffer_float')
+  const { acquire, resetMaps } = textureLibrary()
   let volume,
     active,
     generation = 0,
     disposed = false
   function lost() {
     // Drop old GPU handles before Three installs the restored context.
-    basic = true
+    hdrUnavailable = true
     active?.simplify()
   }
   function restored() {
@@ -134,8 +149,8 @@ export function createEngine(
         maps.bronze && bronze.ready,
       ])
       const [rock, metal] = await Promise.all([stone.ready, bronze.ready])
-      if (renderer.getContext().isContextLost()) basic = true
-      if (serial !== generation || basic) {
+      if (renderer.getContext().isContextLost()) hdrUnavailable = true
+      if (serial !== generation || hdrUnavailable) {
         release()
         return null
       }
@@ -153,8 +168,9 @@ export function createEngine(
     }
     return { ...scene, mode: 'hdr', dispose: release }
   }
-  async function load(description, { onProgress } = {}) {
+  async function load(description, { mode: requestedMode = mode, onProgress } = {}) {
     if (disposed) throw Error('Engine disposed')
+    validateMode(requestedMode)
     const world = sceneOptions(description)
     const serial = ++generation
     const url = (path) =>
@@ -202,14 +218,14 @@ export function createEngine(
         }
         return values.slice(bindings.length)
       }
-      if (basic) await waitForAssets()
+      if (requestedMode === 'basic' || hdrUnavailable) await waitForAssets()
       else scene = await loadHDR(world, serial, url, maps, waitForAssets)
       if (serial !== generation) {
         scene?.dispose()
         releaseMaps()
         return null
       }
-      if (basic) {
+      if (!scene || hdrUnavailable) {
         scene?.dispose()
         scene = basicScene(renderer, world)
       }
@@ -230,9 +246,26 @@ export function createEngine(
       scene.dispose()
       releaseMaps()
     }
-    const view = { ...scene, render, setTranslucentCopies, dispose: disposeView }
+    const view = { setTranslucentCopies }
+    let cacheEnabled = false
+    function bindScene() {
+      Object.assign(view, scene, { render, dispose: disposeView })
+      if (scene.setStaticCache) {
+        // Keep the requested mode across a context restore, never the old GPU images.
+        scene.setStaticCache(cacheEnabled)
+        view.setStaticCache = (enabled) => {
+          cacheEnabled = !!enabled
+          scene.setStaticCache(cacheEnabled)
+        }
+      }
+    }
+    bindScene()
     function simplify(error) {
-      basic = true
+      if (scene.mode === 'hdr') hdrUnavailable = true
+      // Drop the replay's GPU bindings as well. Its CPU pose, geometry
+      // and settings stay live for the first draw on the new context.
+      copies?.dispose()
+      resetMaps()
       scene.dispose()
       volume?.dispose()
       volume = null
@@ -240,12 +273,11 @@ export function createEngine(
         console.warn('Using basic rendering after a shader failure:', error.message)
         // A throw from inside a render pass interrupts Three's render stack.
         // Rebuild its state on the same canvas and WebGL context.
-        renderer.resetState()
         disposeRenderer()
         renderer = createRenderer()
       }
       scene = basicScene(renderer, world, scene)
-      Object.assign(view, scene, { render, dispose: disposeView })
+      bindScene()
     }
     function render(time, still) {
       lastTime = time
@@ -255,7 +287,9 @@ export function createEngine(
       // Retry HDR in basic mode, then drop only the failing extension.
       for (;;) {
         try {
-          return scene.render(time, still, copies)
+          scene.render(time, still, copies)
+          fps?.frame(renderer)
+          return
         } catch (error) {
           if (gl.isContextLost()) return
           if (!(error instanceof ShaderError)) throw error
@@ -279,11 +313,12 @@ export function createEngine(
   function dispose() {
     if (disposed) return
     disposed = true
+    fps?.dispose()
     generation++
     active?.dispose()
     active = null
     volume?.dispose()
     disposeRenderer()
   }
-  return { load, dispose }
+  return { load, dispose, supportsLoadMode: true, supportsSurfaceAlpha: true }
 }

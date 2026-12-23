@@ -8,10 +8,27 @@ float wave(vec2 p){
     return .52*noise(p*vec2(1.7,3.2)+drift)+.24*noise(p*vec2(3.,8.)-drift*1.43)
       +.088*noise(p*vec2(8.,19.)+drift*2.1);
 }
+// Integrate the derivative of the cubic interpolation across the sample
+// footprint. The two axes share the same four corner hashes. At a lattice
+// seam only the component crossing into the adjacent cell needs another tap.
+vec2 slopeAt(vec2 p,vec2 span){
+    vec2 i=floor(p),f=fract(p),w=f*f*(3.-2.*f);
+    float a=hash(i),b=hash(i+vec2(1,0)),c=hash(i+vec2(0,1)),d=hash(i+1.);
+    vec2 lo=vec2(mix(a,c,w.y),mix(a,b,w.x));
+    vec2 hi=vec2(mix(b,d,w.y),mix(c,d,w.x));
+    vec2 slope=(hi-lo)*(smoothstep(0.,1.,f+span)-smoothstep(0.,1.,f-span));
+    if(f.x<span.x)slope.x+=lo.x-noise(p-vec2(span.x,0.));
+    else if(f.x>1.-span.x)slope.x+=noise(p+vec2(span.x,0.))-hi.x;
+    if(f.y<span.y)slope.y+=lo.y-noise(p-vec2(0.,span.y));
+    else if(f.y>1.-span.y)slope.y+=noise(p+vec2(0.,span.y))-hi.y;
+    return slope;
+}
 void main(){
     vec3 v=normalize(cameraPosition-P);
-    vec2 e=vec2(.012,0);
-    vec2 slope=vec2(wave(P.xz+e.xy)-wave(P.xz-e.xy),wave(P.xz+e.yx)-wave(P.xz-e.yx));
+    vec2 drift=vec2(.077,-.035)*time;
+    vec2 a=vec2(1.7,3.2),b=vec2(3.,8.),fine=vec2(8.,19.);
+    vec2 slope=.52*slopeAt(P.xz*a+drift,.012*a)+.24*slopeAt(P.xz*b-1.43*drift,.012*b)
+              +.088*slopeAt(P.xz*fine+2.1*drift,.012*fine);
     // Use the physical slope of the same heightfield that displaces the mesh.
     vec2 cell=vec2(poolBounds.z/float(textureSize(rippleMap,0).x),0.);
     vec4 taps=vec4(surface(P.xz+cell.xy),surface(P.xz-cell.xy),

@@ -1,5 +1,5 @@
 import { terrainNames } from '../materials/terrain.js'
-import { scalar as f, vector as v, inside, lines, indexOf } from './regions.js'
+import { scalar as f, vector as v, inside, member, lines, indexOf } from './regions.js'
 
 const finishes = [
   'tile',
@@ -36,8 +36,8 @@ const finishes = [
   'cutout',
 ]
 
-// Bind a palette to a model's local material IDs. Unbound finishes cannot
-// match a nonnegative ID and are discarded by the shader compiler.
+// Sentinel IDs support shared expressions in related finishes. Whole
+// unbound branches are omitted when generating the shader.
 function bindPalette(names, types, prefix) {
   const used = new Set()
   for (const [key, id] of Object.entries(types)) {
@@ -91,7 +91,7 @@ export function finishRules({ materials = {}, contacts, groundShadow, groundShad
  ${leds.length ? `uniform float ledIntensities[${leds.length}];` : ''}
  bool ledPower(float kind,out float power){
    #ifdef FINISHES
-   if(kind==MAT_LED){power=ledIntensity;return true;}
+   ${materials.types?.led != null ? 'if(kind==MAT_LED){power=ledIntensity;return true;}' : ''}
    ${lines(leds, (id, i) => `if(kind==${f(id)}){power=ledIntensities[${i}];return true;}`)}
    #endif
    return false;
@@ -157,8 +157,21 @@ export function surfaceCode(options = {}, circuitCount) {
   const { materials = {}, mirrors, lighting } = options
   const { recesses, glazing, windows, accents } = materials
   const power = (i) => (i == null ? '1.' : `circuitPower[${indexOf(i, circuitCount)}]`)
+  // Some finishes replace color but keep the stock bump (snow, glass,
+  // clearcoat and the procedural wet film). Only bypass a fully replaced base.
+  const independent = new Set(['paint', 'gloss', 'tile', 'steel', 'mirror', 'screen',
+    'metallicPaint', 'composite', 'ice', 'cliff'])
+  if (options.asphalt) {
+    independent.add('wetAsphalt')
+    independent.add('roadPaint')
+  }
+  const ids = Object.entries(materials.types ?? {})
+    .filter(([name]) => independent.has(name))
+    .map(([, id]) => id)
+  for (const { id } of materials.surfaces ?? []) ids.push(id)
   const { palette, visibility } = finishRules(options)
   return `
+ bool independentFinish(float kind){return ${member('kind', ids)};}
  float baseMaterial(float id){
     ${lines(materials.surfaces, ({ id }) => `if(id==${f(id)})return 8.;`)}
     ${substrate(materials.types)}

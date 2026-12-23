@@ -10,10 +10,23 @@ float noise(vec2 p){
                mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
 }`
 
+// A fixed rotated disk. Calculate the original spiral once, independent
+// of fragment position and shadow map resolution.
+let x = 0.326, y = 0.11
+const disk = Array.from({ length: 9 }, (_, i) => {
+  const scale = Math.sqrt(i + 1)
+  const offset = `vec2(${(x * scale).toFixed(9)},${(y * scale).toFixed(9)})`
+  ;[x, y] = [-0.7374 * x - 0.67549 * y, 0.67549 * x - 0.7374 * y]
+  return offset
+})
+
 export default /* glsl */ `
 precision highp sampler2DShadow;
 precision highp sampler3D;
 uniform sampler2DShadow shadowAtlas;
+#ifdef SINGLE_SECONDARY_SHADOW
+uniform int pass;
+#endif
 uniform mat4 lightMatrix;
 uniform float shadowFade;
 uniform vec3 sun, sunlight, core, gridLo, gridHi;
@@ -55,16 +68,20 @@ float visible(vec3 p,vec3 n){
 #else
     vec3 uv=shadowUV(p+.014*n);
     uv.z-=.00018;
-    vec2 radius=vec2(2.9)/vec2(textureSize(shadowAtlas,0));
     float s=0.;
-    vec2 v=vec2(.326,.11);
-    for(int i=0;i<9;i++){
-        s+=texture(shadowAtlas,uv+vec3(v*radius*sqrt(float(i)+1.),0.));
-        v=mat2(-.7374,.67549,-.67549,-.7374)*v;
+#ifdef SINGLE_SECONDARY_SHADOW
+    if(pass!=0)s=texture(shadowAtlas,uv);
+    else
+#endif
+    {
+        const vec2 disk[9]=vec2[9](${disk.join(',')});
+        vec2 radius=vec2(2.9)/vec2(textureSize(shadowAtlas,0));
+        for(int i=0;i<9;i++)s+=texture(shadowAtlas,uv+vec3(disk[i]*radius,0.));
+        s/=9.;
     }
     vec3 edge=abs(uv*2.-1.);
     float fade=smoothstep(.83,1.,max(max(edge.x,edge.y),edge.z));
-    return mix(s/9.,1.,fade*shadowFade);
+    return mix(s,1.,fade*shadowFade);
 #endif
 }
 

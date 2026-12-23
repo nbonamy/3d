@@ -148,11 +148,22 @@ try {
       const samples = row.filter((_, i) => i % 4 === 0)
       const grain = Math.max(...samples) - Math.min(...samples)
       const mode = next.mode
+      // Only a user preference can be overridden. GPU failures persist even
+      // when a later world explicitly requests automatic selection.
+      const retry = await engine.load(
+        { build: world.build, rendering: { shadow: { size: 128 } } },
+        { mode: 'auto' },
+      )
+      retry.resize(240, 160)
+      retry.camera.position.z = 3
+      retry.render(0)
+      const automatic = retry.mode
       engine.dispose()
-      return { initial, mode, same, blue, red, err, shadow, lit, grain, broken, sky, sunset }
+      return { initial, mode, automatic, same, blue, red, err, shadow, lit, grain, broken, sky, sunset }
     }, cause)
     assert.equal(result.initial, cause === 'restore' ? 'hdr' : 'basic')
     assert.equal(result.mode, 'basic')
+    assert.equal(result.automatic, cause.startsWith('manual') ? 'hdr' : 'basic')
     assert.ok(result.same, 'preserve the live model and camera')
     assert.ok(result.blue[2] > result.blue[0] + 30, cause + ' level 2 ' + result.blue)
     assert.ok(result.red[0] > result.red[2] + 30, cause + ' level 1 ' + result.red)
@@ -166,7 +177,7 @@ try {
     assert.equal(result.err, 0)
     assert.ok(result.grain > 15, 'wood grain is visible in basic mode')
     assert.ok(result.lit > result.shadow + 30, 'contact shadows move with the model')
-    console.log('✓', cause, 'renders both levels and keeps basic mode across reloads')
+    console.log('✓', cause, 'renders both levels and selects', result.automatic, 'on explicit auto reload')
   }
   assert.deepEqual(errors, [])
 } finally {

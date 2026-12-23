@@ -101,7 +101,12 @@ export function programs(world, lamps, layers, contacts) {
   }
   if (r.materials?.types?.tintedGlass != null) defines.HAS_TINTED_GLASS = 1
   if (world.water) defines.HAS_WATER = 1
+  if (r.shadow?.secondarySamples === 1) defines.SINGLE_SECONDARY_SHADOW = 1
   if (r.sections) defines.SECTION_TRANSFORM = 1
+  if (world.water || (r.environmentReflections !== false && world.environment.exclude > 0))
+    defines.SECONDARY_CLIP = 1
+  if (r.sections?.overview?.levels?.some((level) => level.opening)) defines.FLOOR_OPENINGS = 1
+  if (r.materials?.types?.mesh != null) defines.MESH_CUTOUT = 1
   if (r.sections?.scenery?.length) Object.assign(defines, { SCENERY: 1 }, sceneryDefines(r.scenery?.types))
   if (r.weather) defines.WEATHER = 1
   if (r.materials) Object.assign(defines, { FINISHES: 1 }, materialDefines(r.materials.types))
@@ -158,8 +163,8 @@ export function programs(world, lamps, layers, contacts) {
     filters,
     details,
     world.surfaces.shader,
-    r.materials && emission,
-    r.materials && glazing,
+    r.materials && emission(r.materials),
+    r.materials && glazing(r.materials),
     r.weather && weather,
     defines.SCENERY && scenery,
     world.surfaces.custom && '#define SURFACE_HDR',
@@ -182,9 +187,7 @@ export function programs(world, lamps, layers, contacts) {
         frag=vec4(1.);
       }`
       : 'out vec4 frag; void main(){frag=vec4(1.);}',
-    vertex: [water, r.sections ? parts.vertex : defines.HAS_TINTED_GLASS ? parts.shared : '', vertex].join(
-      '\n',
-    ),
+    vertex: [water, r.sections ? parts.vertex : parts.shared, vertex].join('\n'),
     fragment: code.filter(Boolean).join('\n'),
     atmosphere: world.sky ?? shared + parts.shared + parts.sky,
     dustVertex:

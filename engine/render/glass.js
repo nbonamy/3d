@@ -1,26 +1,7 @@
-import { BufferGeometry, DoubleSide, GLSL3, Mesh, ShaderMaterial } from 'three'
+import { transparentMesh } from './transparent.js'
 
-// The opaque mesh skips glass triangles. Share its live vertex buffers so
-// moving a pane needs no duplicate transform or upload.
 export function createGlass(geometry, pipeline, uniforms, options) {
-  const id = options.materials.types.tintedGlass
-  const stride = options.sections?.stride
-  const { pigment } = geometry.attributes
-  const indices = []
-  const index = geometry.getIndex()
-  const at = (i) => (index ? index.getX(i) : i)
-  for (let i = 0; i < (index?.count ?? pigment.count); i += 3) {
-    const code = pigment.getW(at(i))
-    if ((stride ? code % stride : code) === id) indices.push(at(i), at(i + 1), at(i + 2))
-  }
-  const panes = new BufferGeometry()
-  for (const [name, attr] of Object.entries(geometry.attributes)) panes.setAttribute(name, attr)
-  panes.setIndex(indices)
-  const material = new ShaderMaterial({
-    glslVersion: GLSL3,
-    side: DoubleSide,
-    transparent: true,
-    depthWrite: false,
+  return transparentMesh(geometry, {
     vertexShader: pipeline.vertex,
     defines: { ...pipeline.defines, GLASS_PASS: 1, ...(options.environmentReflections === false && { NO_ENVIRONMENT_REFLECTIONS: 1 }) },
     uniforms: { ...uniforms, opacity: { value: options.glassOpacity ?? 0.45 } },
@@ -44,8 +25,4 @@ export function createGlass(geometry, pipeline, uniforms, options) {
 #endif
       }`,
   })
-  const mesh = new Mesh(panes, material)
-  mesh.frustumCulled = false
-  mesh.renderOrder = -1
-  return mesh
 }

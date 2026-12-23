@@ -40,7 +40,13 @@ Use `engine.load(world, { onProgress })` to track assets before `world.build()`.
 
 ## Rendering modes
 
-The engine requires WebGL 2. In the default `auto` mode it uses HDR when available. It switches to basic rendering if floating-point targets are unavailable, a shader fails to link, or the browser restores a lost context. The camera, floor and live geometry stay in place. The engine keeps that mode for subsequent scene loads.
+Press **Backquote** (the key below Esc on a US keyboard) to toggle the FPS counter in either mode. It counts browser frames in which the engine draws to the canvas, updates twice per second and reads zero when idle. The shortcut leaves typing and modified keys alone.
+
+The engine requires WebGL 2. In the default `auto` mode it uses HDR when available. If floating-point targets are unavailable, an HDR shader fails to link, or the browser restores a lost context, subsequent loads use basic rendering even when requesting `auto`. An automatic fallback keeps the current camera, floor and live geometry.
+
+Use `engine.load(world, { mode: 'basic', onProgress })` for one lower-cost scene and `engine.load(world, { mode: 'auto', onProgress })` to restore automatic selection. Omitting `mode` uses the constructor default. Check `engine.supportsLoadMode === true` when supporting older versions that ignore the override.
+
+Switching modes through `load` reuses the renderer and calls `world.build()` for a fresh scene. Keep simulation state in the application, resize the returned scene and reapply camera and object poses. A successful load releases the previous scene. A load superseded by a newer request returns `null`.
 
 Read `scene.mode` after rendering to check for `hdr` or `basic`. To start directly in basic mode, use `createEngine(canvas, { mode: 'basic' })`. It draws the model in one pass with procedural finishes, contact shadows and floor cutaways. It keeps silhouette textures, sprites and distance haze while skipping stone and bronze maps, baked lighting, reflections, water, precipitation and post-processing.
 
@@ -65,6 +71,23 @@ Put optional passes and surface choices in `world.rendering`. The engine compose
 
 Bounds use axis ranges such as `{ x: [-2, 2], z: [0, null] }`. The lower endpoint is inclusive, the upper endpoint exclusive. Null endpoints and missing axes are unbounded. Regions use the first matching entry. Circuit and room IDs start at zero.
 
+### Tune performance
+
+Start at full resolution. If the GPU misses the frame budget, try `rendering.renderScale: 0.8`. HDR then draws 64% as many pixels internally and upscales during the final color pass. The canvas, camera aspect and application UI keep their original size.
+
+For variable workloads, set `rendering.adaptiveResolution: true` or supply `{ targetFPS: 60, minScale: 0.65 }`. Sustained slow frames lower the internal scale. Stable play brings it back up gradually. The ceiling is `renderScale` (default 1). Resizing and rendering a still restore the ceiling. Leave this off for intentionally capped or on-demand rendering and when the application already manages resolution.
+
+| Optional setting in `rendering` | Effect |
+| --- | --- |
+| `occlusion.scale: 0.5` or `reflections.scale: 0.5` | Compute the selected screen-space effect at half width and height, then upsample using depth. Fine detail can soften. |
+| `volumetrics: { steps: 24, adaptive: true }` | Limit the number of samples in a light shaft and use fewer for short rays. The default is 56 fixed steps. Set `volumetrics: false` to omit the pass entirely. |
+| `shadow.secondarySamples: 1` | Use one shadow sample in mirrors, water reflections and the environment probe. The main view keeps nine. |
+| `compactHDR: true` | Store positive RGB lighting and bloom in a packed 32-bit format where supported. This trades precision for bandwidth. |
+| `materials.frontSide: [8, 12]` | Cull back faces on closed solids with these material IDs. Keep open sheets and two-sided surfaces out of the list. |
+| `depthPrepass: true` | Draw solid depth before shading. Measure on the target device because the extra draw only helps when enough expensive pixels are hidden. |
+
+The renderer batches stable triangle lists automatically. Set `DynamicDrawUsage` on streamed index or pigment buffers before the first frame. When editing arrays directly, mark the changed attributes with `needsUpdate = true` and maintain the geometry bounds. Changes to the index, material IDs or draw range switch to the live geometry. The depth prepass requires a stable full draw range and stock shading without floor openings. Builders omit unused `spin` and `edge` attributes.
+
 ### Define surfaces
 
 Use `rendering.materials.surfaces` to choose texture mapping, relief, roughness and reflection independently. Each `id` matches the fourth component of the model's material. Keep IDs unique across surfaces and named presets. For example, a gallery can reuse the same image on a framed print and a curved wall, with a reflective floor underneath.
@@ -84,15 +107,16 @@ world.rendering = {
 ```
 
 - `texture` selects an sRGB image by key. Its color multiplies the mesh tint. Omit the key to use the mesh color alone.
+- `alphaMode` defaults to `'opaque'`. For fine patterns such as woven fabric, use `{ id: 19, texture: 'fabric', alphaMode: 'blend' }`. Both rendering modes filter texture alpha with distance and blend the shaded color over the view behind it. Use one double-sided sheet with a uniform ID per triangle. Opaque geometry in front hides it. Blended surfaces share a draw in triangle order, skip depth writes, and cast no real-time shadows. For overlapping transparent layers, arrange the geometry back to front. Check `engine.supportsSurfaceAlpha === true` when supporting older engines.
 - `projection` defaults to mesh `uv`. Use `xz` for a horizontal world projection or `triplanar` to blend three projections on curved and steep surfaces. `tileSize` sets the repeat interval in UV units or world metres and defaults to 1.
 - `relief` scales luminance into bump height in metres and defaults to 0. `roughness` runs from smooth (0) to rough (1) and defaults to 0.65.
 - `reflection` controls reflection strength from 0 (default) to 1 in HDR. The environment probe supplies offscreen reflections. Set `rendering.reflections` to `false` to skip screen-space tracing, or configure the trace distance in metres, ripple strength and optional highlight scattering with `{ distance: 23, ripple: 1, scatter: true }`.
 - Set `rendering.environmentReflections: false` to also skip the cubemap allocation/capture and reflected scene images in standard opaque materials and tinted glass. This preserves direct highlights, diffuse lighting, sky, textures and transparent glass. Combine it with `reflections: false` for an inexpensive HDR scene without either reflection path. Custom HDR shaders can honor `NO_ENVIRONMENT_REFLECTIONS`; planar mirror/water effects and baked visibility are independent.
-- `emission` adds a glow in both rendering modes. Set a nonnegative multiplier such as `{ id: 31, texture: 'signs', emission: 2 }`. The renderer multiplies the linear texture color by the mesh tint, texture alpha and emission strength. Alpha controls brightness while the surface stays opaque. Without a texture the entire surface emits its tint. The default is 0. Use fixtures to illuminate nearby objects.
+- `emission` adds a glow in both rendering modes. Set a nonnegative multiplier such as `{ id: 31, texture: 'signs', emission: 2 }`. The renderer multiplies the linear texture color by the mesh tint, texture alpha and emission strength. In the default opaque mode, alpha controls only brightness. Without a texture the entire surface emits its tint. The default is 0. Use fixtures to illuminate nearby objects.
 
 ### Customize surface shading
 
-Use `rendering.materials.shader` to supply a GLSL 3 function for the opaque mesh. Return `true` with a linear RGB color to replace the material and lighting for a pixel. Return `false` to keep the usual shading. Both paths use the renderer's exposure and output conversion.
+Use `rendering.materials.shader` to supply a GLSL 3 function for the mesh. Return `true` with a linear RGB color to replace the material and lighting for a pixel. Return `false` to keep the usual shading. Both paths use the renderer's exposure and output conversion. A blended surface retains its texture alpha when you override the color.
 
 ```js
 const uStrength = { value: 1 }
@@ -150,6 +174,26 @@ marker.x += 0.5
 scene.model.updatePosition(marker)
 scene.moved()
 ```
+
+Repeated poses skip vertex uploads. The default CPU path keeps world-space positions and normals readable. If profiling shows that uploads dominate, try `createModelBuilder(128, { gpuTransforms: true })`. This uploads a matrix palette instead and leaves the CPU attributes in their original pose. The GPU does extra work in each geometry pass. Water picking, shadows and translucent copies support both paths.
+
+### Reuse a fixed view in basic mode
+
+When only a few objects move, the engine can retain the rest of the scene as color and depth on the GPU. Use the same movable keys and `scene.render()` as usual. The cache starts disabled. Turn it off during continuous camera or background animation.
+
+```js
+world.rendering.staticCache = { dynamic: [marker] }
+const scene = await engine.load(world, { mode: 'basic' })
+scene.setStaticCache?.(true)
+scene.model.updateTransform(marker, matrix)
+scene.render(time)
+```
+
+The cache refreshes on camera, projection, size, context, level, environment, contact and fixed geometry changes. Call `scene.reset()` after directly changing uniforms that affect the fixed view. Time-dependent effects on fixed surfaces stay frozen until the next refresh. HDR and skinned worlds use their normal rendering path.
+
+For a moving mark or shadow, add `patches: [geometry]` and `capture: uniforms.uCapture` to `staticCache`. Supply the same boolean uniform object to the custom shader. It is true only while capturing the fixed view, when the shader should omit moving marks. The engine shades each patch with the live material uniforms where its depth and material ID match the visible surface. Patches are opaque and share the original depth, so overlapping patches do not accumulate opacity.
+
+Each patch is an application-owned Three.js `BufferGeometry` with world-space `position`, `normal`, `pigment` and optional `uv`. Update attributes and draw ranges in place. Dispose patch geometry when the application releases the scene. The cache preserves canvas antialiasing. At mixed edges a single resolved depth sample can differ slightly from a full redraw.
 
 ### Skeletal animation
 
@@ -225,7 +269,7 @@ Call `solveTwoBoneIK(base, hinge, tip, target, pole)` after clip playback to rea
 | `player.play('Run', { fade: 0.24, sync: true })` | Match the current phase and keep cycles of different durations aligned during the fade. Use this for clips with matching beats. An explicit `time` overrides the start phase. |
 | `player.update(dt)` | Advance playback and any blend once. Rendering is independent, so drawing multiple views cannot advance the pose. |
 | `player.paused = true` | Freeze the clock. Set to `false` to resume. |
-| `player.seek(t)` | Finish any blend and evaluate the current clip immediately, even while paused. Time is clamped to the clip. |
+| `player.seek(t)` | Finish any blend and sample the current clip immediately, even while paused. Each seek restores the keyed properties, including constant tracks, so you can apply IK again at the same time. Unkeyed properties keep their values. Time is clamped to the clip. |
 | `player.current`, `player.mixer` | Access the Three.js action and animation mixer. |
 | `player.stop()`, `player.dispose()` | Stop and restore the original pose. Dispose also releases mixer bindings. |
 
@@ -416,7 +460,7 @@ for (let i = 0; i < 16; i++) scene.render(5, true)
 3. Define `atlasSize`, the probe box `{ lo, hi, dims }` and the [lighting settings](demos/heliostat/index.js). Use linear RGB for lights and materials. Fit the shadow bounds around all casters. The probe box also limits indoor fog and light shafts.
 4. Set the camera focus, environment capture point and exclusion radius, dust bounds and count. The optional `dust.intensity` scales particle brightness and defaults to 1. Supply the sky function below.
 5. Use [createViews](engine/camera.js) for presets and a closed tour. Each pose stores eye X/Y/Z, target X/Y on the Z=0 plane and vertical field of view in degrees. Set a minimum aspect for narrow screens. Supply a rectangle or radius, a floor-height function and circular obstacles to the [walker](engine/walk.js).
-6. For a horizontal pool at Y=0, supply a [water mask](demos/heliostat/layout.js) for wet cells, pointer hits and footsteps. Omit `water` to skip the ripple simulation and planar reflection pass.
+6. For a horizontal pool at Y=0, supply a [water mask](demos/heliostat/layout.js) for wet cells, pointer hits and footsteps. Optionally return false from `water.keepCell(x0, z0, x1, z1)` to omit a fully covered quad from the visible surface. Keep boundary cells to avoid gaps. Omit `water` to skip the ripple simulation and planar reflection pass.
 7. Bake the scene and verify it using the commands below. The gallery links and posters are authored separately.
 
 Pass materials to the builder as `[red, green, blue, type]`. The [surface shader](engine/shaders/stone.frag.js) interprets the last component.
@@ -478,7 +522,7 @@ The [C++ tracer](bake/trace.cpp) computes up to three diffuse bounces. Static su
 | Change | What to do |
 | --- | --- |
 | Camera, exposure, clouds, stars or horizon | Render again. Use `relight` for changes to the sky state. |
-| Movable object | Update the mesh and any collision bounds. Refresh shadows and reflections with `relight` if scene time is paused. |
+| Movable object | Update the mesh and any collision bounds. Shadows follow changed poses automatically. Call `scene.moved()` to refresh contacts and the reflection probe. |
 | Runtime sun direction, sky tint or lamp intensity | Update uniforms and call `relight`. Direct shading, shadows and reflections respond immediately. Static bakes stay fixed. Response layers can reweight previously traced contributions. |
 | Static geometry, traced materials, probe bounds or permanent changes to traced lights | Rebake for consistent indirect lighting. |
 
@@ -501,3 +545,7 @@ npm run smoke
 ```
 
 The tests cover independent scene configuration, geometry, light fingerprints, navigation, ripples and cloud continuity. Packing builds `dist/` and the offline `Heliostat.html`. The browser checks exercise scene changes, water, sound and [sky reflections](tests/sky-browser.mjs) in the packed viewer. For a focused check after packing, run `node tests/sky-browser.mjs`.
+
+For WebKit coverage, run `npx playwright install webkit` and use `WEBKIT=1` on individual browser checks. For example, `WEBKIT=1 node tests/skinning-browser.mjs` verifies that the rig and replay survive context loss and release their resources cleanly.
+
+Run `npm run benchmark -- /path/to/previous/Heliostat.html` to compare both packed viewers in Chromium. Omit the path to measure repeatability. The benchmark alternates captures of the same scenes, waits for GPU completion and reports image differences, draw counts, uploaded bytes and frame times. Close other GPU-intensive applications before comparing timings.

@@ -1,6 +1,9 @@
+import { batches } from './batches.js'
 import { bindDetail } from './detail.js'
 import { skyVertex } from '../sky.js'
 import { createSprites } from './sprites.js'
+import { createBlend } from './transparent.js'
+import { staticCache } from './static-cache.js'
 import {
   BackSide,
   BoxGeometry,
@@ -29,6 +32,7 @@ import fragment, { inputs } from '../shaders/basic.frag.js'
 export function basicScene(renderer, world, previous) {
   const { rendering = {}, lighting } = world
   const model = previous?.model ?? world.build()
+  const cacheOptions = !model.skinning && rendering.staticCache
   bindDetail(model.geometry, world.surfaces.defines)
   const camera = previous?.camera ?? sceneCamera(rendering.camera)
   camera.updateProjectionMatrix() // drop the previous frame's temporal jitter
@@ -40,6 +44,7 @@ export function basicScene(renderer, world, previous) {
   const uniforms = {
     ...world.surfaces.uniforms,
     ...model.skinning?.uniforms,
+    rigidMatrices: { value: model.rigid?.matrices },
     groundTransform: old?.groundTransform ?? { value: new Matrix4() },
     cutoutMap: { value: world.cutoutMap },
     motionBlur: old?.motionBlur ?? { value: 0 },
@@ -63,6 +68,12 @@ export function basicScene(renderer, world, previous) {
     shafts: { value: 0 },
   }
   const scene = new Scene()
+  if (cacheOptions) uniforms.capturingStatic = { value: false }
+  // Store display values before MSAA resolves, just as on the default framebuffer.
+  const output = cacheOptions
+    ? `uniform bool capturingStatic;
+       vec4 displayTexel(vec4 c){return capturingStatic?sRGBTransferOETF(c):linearToOutputTexel(c);}`
+    : '#define displayTexel linearToOutputTexel'
   const sprites = rendering.sprites && createSprites(rendering.sprites, world.spriteMap)
   if (sprites) scene.add(sprites.mesh)
   scene.background = new Color(...lighting.background)
@@ -83,10 +94,11 @@ export function basicScene(renderer, world, previous) {
         const float PI=3.14159265;
         in vec3 direction;
         out vec4 color;
+        ${output}
         ${noise}
         vec3 skyRadiance(vec3 d){return skyTint*(.85-.44*max(d.y,0.));}
         ${world.sky}
-        void main(){color=linearToOutputTexel(vec4(atmosphere(normalize(direction)),1.));}
+        void main(){color=displayTexel(vec4(atmosphere(normalize(direction)),1.));}
       `,
       }),
     )
@@ -100,13 +112,18 @@ export function basicScene(renderer, world, previous) {
     defines: {
       ...world.surfaces.defines,
       BONE_PALETTE: !!model.skinning,
+      RIGID_PALETTE: !!model.rigid,
+      HAS_SPIN: model.geometry.hasAttribute('spin'),
+      STATIC_CACHE: !!cacheOptions,
       SECTION_TRANSFORM: 1,
+      FLOOR_OPENINGS: !!rendering.sections?.overview?.levels?.some((level) => level.opening),
       FINISHES: !!rendering.materials,
       ...materialDefines(rendering.materials?.types),
     },
     vertexShader: parts.vertex + vertex,
     fragmentShader: [
       inputs,
+      output,
       parts.shared,
       parts.fragment,
       noise,
@@ -119,9 +136,20 @@ export function basicScene(renderer, world, previous) {
     ].join('\n'),
     uniforms,
   })
-  scene.add(new Mesh(model.geometry, material))
+  const mesh = new Mesh(model.geometry, material)
+  scene.add(mesh)
+  const blend = createBlend(mesh, world)
+  if (blend) scene.add(blend)
+  const geometryPasses = batches(scene, mesh, world, { blend })
+  const cache = cacheOptions
+    ? staticCache(renderer, scene, camera, model, mesh, sky, cacheOptions)
+    : null
+  function reset() {
+    cache?.reset()
+  }
   return {
     mode: 'basic',
+    setStaticCache: cache?.enable,
     setSprites: sprites?.setSprites,
     setLensDrops() {},
     renderer,
@@ -132,6 +160,7 @@ export function basicScene(renderer, world, previous) {
     waves: undefined,
     environment: {
       change(look) {
+        reset()
         uniforms.sun.value.copy(look.sun)
         uniforms.skyTint.value.fromArray(look.sky)
         uniforms.exposure.value = look.exposure
@@ -141,28 +170,35 @@ export function basicScene(renderer, world, previous) {
       update: () => false,
     },
     setLevel(level) {
+      if (level !== uniforms.floorIndex.value) reset()
       uniforms.floorIndex.value = level
     },
     resize(width, height, ratio = 1) {
+      reset()
       renderer.setSize(Math.floor(width * ratio), Math.floor(height * ratio), false)
       camera.aspect = width / height
       camera.updateProjectionMatrix()
     },
     render(time, still, copies) {
       uniforms.time.value = time
-      renderer.render(scene, camera)
+      cache?.update()
+      geometryPasses.render(renderer, camera)
       copies?.render(renderer, camera)
     },
     setShadowCenter() {},
     setTemporal() {},
-    reset() {},
+    reset,
     relight() {},
     moved() {
       contacts?.update()
+      reset()
     },
     dispose() {
+      geometryPasses.dispose()
+      cache?.dispose()
       sky?.geometry.dispose()
       sky?.material.dispose()
+      blend?.material.dispose()
       sprites?.dispose()
       contacts?.dispose()
       material.dispose()

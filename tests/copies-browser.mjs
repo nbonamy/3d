@@ -10,8 +10,8 @@ try {
     r.fulfill({ contentType: 'text/html', body: '<canvas></canvas>' }),
   )
   await page.goto(server.resolvedUrls.local[0] + 'fixture.html')
-  for (const mode of ['auto', 'basic']) {
-    const result = await page.evaluate(async (mode) => {
+  for (const [mode, gpuTransforms] of [['auto', false], ['basic', false], ['auto', true], ['basic', true]]) {
+    const result = await page.evaluate(async ({ mode, gpuTransforms }) => {
       const { createEngine, createModelBuilder } = await import('/engine/index.js')
       const engine = createEngine(document.querySelector('canvas'), { mode })
       const panel = {},
@@ -28,12 +28,13 @@ try {
           materials: { types: { cutout: 12 } },
           sections: { stride: 32 },
           temporal: false,
+          renderScale: gpuTransforms ? 0.625 : 1,
           shadow: { size: 64 },
           volumetrics: false,
         },
         environment: { resolution: 32 },
         build() {
-          const b = createModelBuilder(1)
+          const b = createModelBuilder(1, { gpuTransforms })
           b.box(0, 0, 1.5, 0.4, 2, 0.1, [0.05, 0.05, 0.05, 0])
           b.movable(panel, () => b.box(-0.5, 0, 0, 1, 1, 0.2, [1, 0, 0, 2]))
           b.movable(inset, () => b.box(0, 0, 0, 1.9, 0.9, 0.1, [0, 1, 0, 2]))
@@ -105,7 +106,7 @@ try {
       }
       engine.dispose()
       return state
-    }, mode)
+    }, { mode, gpuTransforms })
     const { before, solid, pattern, half, layered, front, hidden, rotated, clear } = result
     assert.equal(result.mode, mode === 'auto' ? 'hdr' : 'basic')
     assert.equal(result.err, 0)

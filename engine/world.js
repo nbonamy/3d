@@ -39,6 +39,15 @@ export function sceneOptions(world) {
     throw Error('Lighting responses require a base bake and a relight asset')
   const { near = 0.075, far = 85, fov = 43 } = world.rendering?.camera ?? {}
   if (!(near > 0 && far > near && fov > 0 && fov < 180)) throw RangeError('Invalid camera frustum')
+  const { renderScale = 1, occlusion, reflections, volumetrics, shadow } = world.rendering ?? {}
+  if (!Number.isFinite(renderScale) || renderScale <= 0 || renderScale > 1)
+    throw RangeError('Render scale must be in (0, 1]')
+  for (const effect of [occlusion, reflections])
+    if (effect?.scale != null && ![0.5, 1].includes(effect.scale)) throw RangeError('Effect scale must be 0.5 or 1')
+  if (volumetrics?.steps != null && (!Number.isSafeInteger(volumetrics.steps) || volumetrics.steps < 1))
+    throw RangeError('Expected a positive volumetric step count')
+  if (shadow?.secondarySamples != null && ![1, 9].includes(shadow.secondarySamples))
+    throw RangeError('Secondary shadows require 1 or 9 samples')
   const { glassOpacity = 0.45, motionBlur = 0 } = world.rendering ?? {}
   if (!Number.isFinite(glassOpacity) || glassOpacity < 0 || glassOpacity > 1)
     throw RangeError('Glass opacity must be in [0, 1]')

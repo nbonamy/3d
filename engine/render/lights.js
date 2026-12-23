@@ -111,8 +111,11 @@ export function lightingCode(
  vec3 fixtureLight(vec3 p,vec3 n,vec3 v,vec3 albedo,vec3 f0,float rough){
    vec3 delta=core-p;
    float d2=dot(delta,delta);
-   vec3 c=${volumeWeight(primary ?? {})}*bulb/(${f(primary?.bias ?? 0.36)}+d2)*brdf(n,v,normalize(delta),albedo,f0,max(rough,${f(primary?.roughness ?? 0.52)}));
+   vec3 c=vec3(0.);
+   if(dot(bulb,bulb)>0. && dot(n,delta)>0. && d2>1.e-10)
+    c=${volumeWeight(primary ?? {})}*bulb/(${f(primary?.bias ?? 0.36)}+d2)*brdf(n,v,delta*inversesqrt(d2),albedo,f0,max(rough,${f(primary?.roughness ?? 0.52)}));
  #if LAMP_COUNT > 0
+   if(dot(lampColor,lampColor)==0.)return c;
    int room=roomAt(p);
    for(int i=0;i<LAMP_COUNT;i++){
       vec3 pos=lamps[i],d=pos-p;
@@ -122,7 +125,9 @@ export function lightingCode(
       vec4 spot=fixtureSpot[i];
       if(spot.w>0.)reach=spot.zw;
  #endif
-      if(r2>reach.y || r2<1.e-10)continue;
+      if(r2>=reach.y || r2<1.e-10 || dot(n,d)<=0.)continue;
+      vec4 tint=fixtureColor[i];
+      if(dot(tint.rgb,tint.rgb)==0.)continue;
       vec3 group=fixtureGroup[i];
       if(group.y>=0.&&int(group.y)!=room)continue;
       float weight=stratum(int(group.z),p);
@@ -139,17 +144,18 @@ export function lightingCode(
         }
       }`,
       )}
-      vec4 tint=fixtureColor[i];
+      vec3 direction=d*inversesqrt(r2);
       float cone=mix(1.,smoothstep(-.04,.65,d.y*inversesqrt(.001+r2)),tint.w);
  #ifdef SPOTLIGHTS
       if(spot.y>=0.){
-         float alignment=dot(-d*inversesqrt(r2),fixtureDirection[i]);
+         float alignment=dot(-direction,fixtureDirection[i]);
          if(alignment<=spot.x)continue;
          cone=smoothstep(spot.x,spot.y,alignment);
       }
  #endif
+      if(cone<=0.||weight<=0.)continue;
       float falloff=(1.-smoothstep(reach.x,reach.y,r2))/(r2+${f(fixtures?.bias ?? 0.08)});
-      c+=lampColor*tint.rgb*falloff*cone*weight*brdf(n,v,normalize(d),albedo,f0,max(rough,${f(fixtures?.roughness ?? 0.48)}));
+      c+=lampColor*tint.rgb*falloff*cone*weight*brdf(n,v,direction,albedo,f0,max(rough,${f(fixtures?.roughness ?? 0.48)}));
    }
  #endif
    return c;

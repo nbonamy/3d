@@ -15,13 +15,14 @@ export function createLensDrops({ capacity }, uniforms) {
   geometry.setAttribute('bounds', bounds.setUsage(T.DynamicDrawUsage))
   geometry.setAttribute('strength', opacity.setUsage(T.DynamicDrawUsage))
   geometry.instanceCount = 0
+  const viewport = { value: new T.Vector2() }
   const screenRatio = { value: 1 }
   const material = new T.ShaderMaterial({
     glslVersion: T.GLSL3,
     transparent: true,
     depthTest: false,
     depthWrite: false,
-    uniforms: { ...uniforms, screenRatio },
+    uniforms: { ...uniforms, viewport, screenRatio },
     vertexShader: `
       in vec4 bounds;
       in float strength;
@@ -37,6 +38,7 @@ export function createLensDrops({ capacity }, uniforms) {
     fragmentShader: `
       ${noise}
       ${grading}
+      uniform vec2 viewport;
       in vec2 local;
       flat in vec4 drop;
       out vec4 color;
@@ -44,7 +46,7 @@ export function createLensDrops({ capacity }, uniforms) {
         float r2=dot(local,local);
         float edge=max(.065,fwidth(r2));
         if(r2>=1.)discard;
-        vec2 st=gl_FragCoord.xy/vec2(textureSize(base,0));
+        vec2 st=gl_FragCoord.xy/viewport;
         // A spherical cap bends rays across the bead centre. An elongated
         // bead has less curvature along its long axis.
         vec2 slope=local/vec2(drop.y,1.);
@@ -67,6 +69,7 @@ export function createLensDrops({ capacity }, uniforms) {
   return {
     mesh,
     resize(w, h) {
+      viewport.value.set(w, h)
       screenRatio.value = h / w
     },
     setLensDrops(items) {

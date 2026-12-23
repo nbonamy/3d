@@ -74,9 +74,8 @@ try {
     const ctx = atlas.getContext('2d')
     ctx.fillStyle = '#00ff00'
     ctx.fillRect(0, 0, 16, 32)
-    const cutouts = []
-    for (const hemisphere of [0, 1]) {
-      const fixture = await engine.load({
+    function loadSign(viewer, hemisphere) {
+      return viewer.load({
         build() {
           const b = createModelBuilder(64)
           b.patch(1, 1, (u, v) => [2 * u - 1, 2 * v - 1, 0], [1, 1, 1, 25])
@@ -94,6 +93,10 @@ try {
           shadow: { size: 128 },
         },
       })
+    }
+    const cutouts = []
+    for (const hemisphere of [0, 1]) {
+      const fixture = await loadSign(engine, hemisphere)
       fixture.resize(320, 240)
       fixture.camera.position.set(0, 0, 3)
       fixture.render(0)
@@ -190,8 +193,34 @@ try {
     } catch {
       disposed = true
     }
-    return { results, superseded, disposed, cutouts, leftBeam, rightBeam, off, temporal }
+    // A replacement renderer allocates 3D textures before loading its first scene.
+    const canvas = document.createElement('canvas')
+    const reuse = []
+    for (const hemisphere of [0, 1]) {
+      const viewer = createEngine(canvas, { mode: 'basic' })
+      const gl = canvas.getContext('webgl2')
+      const init = gl.getError()
+      const sign = await loadSign(viewer, hemisphere)
+      sign.resize(320, 240)
+      sign.camera.position.set(0, 0, 3)
+      sign.render(0)
+      const pixel = new Uint8Array(4)
+      gl.readPixels(110, 120, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+      viewer.dispose()
+      reuse.push({
+        init,
+        error: gl.getError(),
+        green: pixel[1] > pixel[0],
+        flip: gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL),
+        premultiply: gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL),
+      })
+    }
+    return { results, superseded, disposed, cutouts, leftBeam, rightBeam, off, temporal, reuse }
   })
+  assert.deepEqual(
+    result.reuse,
+    Array(2).fill({ init: 0, error: 0, green: true, flip: false, premultiply: false }),
+  )
   const { leftBeam, rightBeam, off } = result
   const { accumulated, restored, direct, repeat, unjittered, fresh, restarted } = result.temporal
   assert.ok(accumulated && restored && unjittered && restarted, JSON.stringify(result.temporal))

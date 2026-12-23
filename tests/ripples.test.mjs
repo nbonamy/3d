@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Vector4, PerspectiveCamera, Mesh, BoxGeometry, DoubleSide, MeshBasicMaterial } from 'three'
 import { Impacts, pickWater, Footsteps } from '../engine/ripples.js'
+import { poolGeometry } from '../engine/water.js'
 import { water, waterAt } from '../demos/heliostat/layout.js'
 import { lanterns } from '../demos/heliostat/hall.js'
 
@@ -24,6 +25,19 @@ test('the pool mask excludes the plinth, walkway, stairs, walls and lanterns', (
     [5.3, 12.8],
   ])
     assert.equal(waterAt(x, z), true)
+})
+test('water mesh keeps wet cells and the gaps between solid steps', () => {
+  const original = poolGeometry({ ...water, keepCell: undefined })
+  const pool = poolGeometry(water)
+  assert.ok(pool.index.count < original.index.count * 0.9)
+  const kept = new Set(pool.index.array)
+  const { position } = original.attributes
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), z = position.getZ(i)
+    if (waterAt(x, z)) assert.ok(kept.has(i), 'Missing water at ' + [x, z])
+  }
+  assert.ok(water.keepCell(-0.1, 3.75, 0.1, 3.875))
+  assert.ok(!water.keepCell(-0.1, 3.1, 0.1, 3.25))
 })
 test('a click hits visible water, never sky or a submerged point behind a solid object', () => {
   const camera = new PerspectiveCamera(45, 1, 0.075, 85)

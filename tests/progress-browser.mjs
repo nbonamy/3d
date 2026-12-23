@@ -51,6 +51,7 @@ try {
     'data:application/octet-stream;base64,' + gzipSync(Buffer.alloc(4)).toString('base64'),
   )
   const hdr = [[0, 4], [1, 4], [2, 4], [3, 4], [4, 4], 'build']
+  assert.equal(await page.evaluate(() => engine.supportsLoadMode), true)
   assert.deepEqual(await page.evaluate(() => events[0]), hdr[0])
   await page.waitForFunction(() => events.length === 4, null, { timeout: 5000 })
   assert.deepEqual(await page.evaluate(() => events), hdr.slice(0, 4))
@@ -66,6 +67,29 @@ try {
     hdr,
   )
   assert.deepEqual(requests, ['/slow.svg'])
+  const basic = [[0, 1], [1, 1], 'build']
+  const switches = await page.evaluate(async () => {
+    const renderer = (await pending).renderer
+    const gl = renderer.getContext()
+    const loads = []
+    for (const mode of ['basic', 'auto', 'basic', undefined]) {
+      events.length = 0
+      const scene = await engine.load(world, { ...progress, mode })
+      scene.resize(240, 160)
+      scene.camera.position.z = 3
+      scene.render(1)
+      loads.push([scene.mode, scene.renderer === renderer, gl.getError(), [...events]])
+    }
+    return loads
+  })
+  assert.deepEqual(switches, [
+    ['basic', true, 0, basic],
+    ['hdr', true, 0, hdr],
+    ['basic', true, 0, basic],
+    ['hdr', true, 0, hdr],
+  ])
+  assert.deepEqual(requests, ['/slow.svg'])
+  await assert.rejects(page.evaluate(() => engine.load(world, { mode: 'high' })), /auto or basic/)
   assert.deepEqual(
     await page.evaluate(async () => {
       events.length = 0
@@ -81,13 +105,13 @@ try {
     await page.evaluate(async () => {
       events.length = 0
       const stale = engine.load(world, progress)
-      await engine.load({ build: world.build })
+      const current = await engine.load({ build: world.build }, { mode: 'auto' })
       const result = await stale
       const last = engine.load(world, progress)
       engine.dispose()
-      return [result, await last, events]
+      return [result, current.mode, await last, events]
     }),
-    [null, null, [[0, 1], 'build', [0, 1]]],
+    [null, 'hdr', null, [[0, 1], 'build', [0, 1]]],
   )
   assert.deepEqual(
     await page.evaluate(async () => {

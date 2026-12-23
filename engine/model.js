@@ -1,11 +1,12 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { createBuilder, rng } from './geometry.js'
+import { rigidPalette, transformVertices } from './rigid.js'
 import { appendSkins } from './skinning.js'
 
 const half = Math.PI / 2
 // The top bits identify removable wall/ceiling sections in the cutaway pass.
-export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sectionStride = 32 } = {}) {
+export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sectionStride = 32, gpuTransforms = false } = {}) {
   if (!Number.isSafeInteger(sectionStride) || sectionStride < 1) throw RangeError('Invalid section stride')
   const builder = createBuilder(atlasSize, seed),
     random = rng(detailSeed),
@@ -171,35 +172,38 @@ export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sec
     if (bind) built.skinning = bind(geometry)
     const { position, normal } = geometry.attributes
     const updates = new Map()
-    const point = new T.Vector3(),
-      direction = new T.Vector3()
+    const rigid = gpuTransforms && ranges.length ? rigidPalette(geometry, ranges) : null
+    let writes = 0
     const translation = new T.Matrix4(),
       bounds = new T.Box3(),
       sphere = new T.Sphere()
-    for (const { item, start, count, first, length } of ranges) {
+    for (const [slot, { item, start, count, first, length }] of ranges.entries()) {
       const { x, y = 0, z } = item
       // Negative lightmap X selects probes. Tag the unused Y for camera blur.
-      for (let i = start; i < start + count; i++) geometry.attributes.lm.setY(i, -2)
+      for (let i = start; i < start + count; i++) geometry.attributes.lm.setY(i, rigid ? -3 - slot : -2)
       const base = position.array.slice(start * 3, (start + count) * 3)
       const normals = normal.array.slice(start * 3, (start + count) * 3)
       const local = new T.Box3().setFromArray(base)
+      const range = { first, length, version: 0 }
       if (!updates.has(item)) updates.set(item, [])
+      const apply = !rigid && transformVertices(start, base, normals, position, normal)
+      const previous = new T.Matrix4()
+      let positionVersion, normalVersion
       function update(matrix) {
         const transform = matrix ?? translation.makeTranslation(item.x - x, (item.y ?? 0) - y, item.z - z)
-        for (let i = 0; i < count; i++) {
-          point
-            .fromArray(base, i * 3)
-            .applyMatrix4(transform)
-            .toArray(position.array, (start + i) * 3)
-          direction
-            .fromArray(normals, i * 3)
-            .transformDirection(transform)
-            .toArray(normal.array, (start + i) * 3)
+        // Discount our own writes across all spans. Any externally marked
+        // change to the shared buffers requires restoring the original pose.
+        if (range.version && previous.equals(transform) &&
+          (rigid || (positionVersion === position.version - writes && normalVersion === normal.version - writes))) return
+        previous.copy(transform)
+        if (rigid) rigid.set(slot, transform)
+        else {
+          positionVersion = position.version - writes
+          normalVersion = normal.version - writes
+          apply(transform)
+          writes++
         }
-        for (const attr of [position, normal]) {
-          attr.addUpdateRange(3 * start, 3 * count)
-          attr.needsUpdate = true
-        }
+        range.version++
         // Keep conservative culling bounds without scanning the static world on each frame.
         bounds.copy(local).applyMatrix4(transform)
         geometry.boundingBox?.union(bounds)
@@ -223,7 +227,7 @@ export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sec
         }
         return part
       }
-      updates.get(item).push({ update, copy })
+      updates.get(item).push({ update, copy, range })
     }
     function parts(item) {
       if (!updates.has(item)) throw Error('Unknown movable object')
@@ -234,10 +238,14 @@ export function createModelBuilder(atlasSize, { seed = 1, detailSeed = seed, sec
     }
     return {
       ...built,
+      rigid,
       updateTransform,
+      movableRanges: (item) => parts(item).map((part) => part.range),
       copyParts: (item) => parts(item).map((part) => part.copy()),
       updatePosition(item) {
+        const before = writes
         updateTransform(item)
+        if (writes === before) return
         geometry.boundingBox = null
         geometry.boundingSphere = null
       },

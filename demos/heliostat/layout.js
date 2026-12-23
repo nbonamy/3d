@@ -26,8 +26,26 @@ const drips = [
   [-6.24, -1.2],
 ]
 
+// Only drop cells fully covered by masonry. The visible gaps between the
+// stepping stones still reflect the sky even though waves stop at the path.
+function keepCell(x0, z0, x1, z1) {
+  const x = Math.max(Math.abs(x0), Math.abs(x1))
+  const z = Math.max(Math.abs(z0), Math.abs(z1))
+  if (z0 >= 15.1 || (z0 >= -9 && (x0 >= 8.2 || x1 <= -8.2))) return false
+  if (x * x + z * z < 2.64 ** 2) return false
+  const i = Math.round(((z0 + z1) * 0.5 - 3.2) / 1.18)
+  const center = 3.2 + i * 1.18
+  if (x < 1.15 && i >= 0 && i < 10 && z0 > center - 0.565 && z1 < center + 0.565) return false
+  if ((x0 >= 3.94 || x1 <= -3.94) && x < 8.46) {
+    const step = -3.8 - Math.round((-3.8 - (z0 + z1) * 0.5) / 0.415) * 0.415
+    if (step <= -3.8 && step > -6.3 && z0 > step - 0.2 && z1 < step + 0.2) return false
+  }
+  return true
+}
+
 export const water = {
   waterAt,
+  keepCell,
   drips,
   cells: 32,
   bounds: new Vector4(-8, -7, 16, 22),

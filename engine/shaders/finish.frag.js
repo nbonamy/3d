@@ -30,20 +30,24 @@ export default /* glsl */ `
 ${grading}
 uniform sampler2D sceneImage;
 uniform float focus,apertureScale;
-uniform mat4 previousVP,inverseProjection,toWorld;
+uniform mat4 reprojection;
 uniform float shutter;
-in vec2 st;
-out vec4 color;
+uniform bool rawDepth,directHaze;
+vec4 sampleBase(vec2 uv){
+    vec4 v=textureLod(base,uv,0.);
+    if(rawDepth)v.w=viewDepth(textureLod(zBuffer,uv,0.).r);
+    return v;
+}
 // A shallow lens only at close range. Reject foreground taps on the far side
 // of the focus plane to keep foreground silhouettes intact.
 vec3 lens(){
-    vec4 center=texture(base,st);
+    vec4 center=sampleBase(st);
     if(shutter>0. && texture(sceneImage,st).a<1.5){
         // Reproject this pixel into the preceding camera. Sample this frame
         // only, rejecting depth edges to preserve silhouettes.
         vec4 ray=inverseProjection*vec4(st*2.-1.,1.,1.);
         vec3 p=ray.xyz*(center.w/-ray.z);
-        vec4 last=previousVP*toWorld*vec4(p,1.);
+        vec4 last=reprojection*vec4(p,1.);
         vec2 motion=(st-(.5+.5*last.xy/max(.01,last.w)))*shutter;
         motion*=min(1.,.032/max(.0001,length(motion)));
         if(last.w>0. && length(motion*vec2(textureSize(base,0)))>1.){
@@ -51,7 +55,7 @@ vec3 lens(){
             float total=1.;
             for(int i=1;i<=8;i++){
                 float t=float(i)/9.-.5;
-                vec4 tap=textureLod(base,st+t*motion,0.);
+                vec4 tap=sampleBase(st+t*motion);
                 float w=(1.-abs(t))*(1.-smoothstep(.04,.18,abs(tap.w-center.w)/max(.1,center.w)));
                 sum+=tap.rgb*w;
                 total+=w;
@@ -68,7 +72,7 @@ vec3 lens(){
     float count=1.;
     for(int i=0;i<16;i++){
         vec2 delta=radius*off*sqrt(float(i)+1.)*vec2(size.y/size.x,1.);
-        vec4 tap=texture(base,st+delta);
+        vec4 tap=sampleBase(st+delta);
         float w=smoothstep(-1.,-.1,tap.w-center.w);
         c+=tap.rgb*w;
         count+=w;
@@ -77,6 +81,11 @@ vec3 lens(){
     return c/count;
 }
 void main(){
-    color=vec4(grade(lens(),st),1.);
+    vec3 surface=lens();
+    if(directHaze){
+        float z=texture(zBuffer,st).r;
+        if(z<1.)surface=distanceHaze(surface,viewPosition(st,viewDepth(z)));
+    }
+    color=vec4(grade(surface,st),1.);
 }
 `

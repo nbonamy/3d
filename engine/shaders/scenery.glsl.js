@@ -1,4 +1,5 @@
 export default /* glsl */ `
+#ifndef SOLID_BATCH
 vec3 sceneryLight(vec3 n, vec3 v, float kind){
     float range=distance(cameraPosition,P);
     vec3 albedo=mat.rgb;
@@ -68,4 +69,5 @@ vec3 sceneryLight(vec3 n, vec3 v, float kind){
     float mist=1.-exp(-range*(extinction+.00054*max(0.,range-21.)));
     return mix(result,mix(skyTint*.56,horizon*.31,.33),mist);
 }
+#endif
 `

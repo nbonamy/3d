@@ -15,10 +15,11 @@ export function cloudVolume() {
   return texture
 }
 
-function panorama(width) {
+function panorama(width, format) {
   return new T.WebGLRenderTarget(width, width / 4, {
     depthBuffer: false,
     type: T.HalfFloatType,
+    ...format,
     wrapS: T.RepeatWrapping,
   })
 }
@@ -33,7 +34,7 @@ void main(){
 }
 `
 
-export function createSky(world, uniforms, volume, shader, post, draw, maxSize) {
+export function createSky(world, uniforms, volume, shader, post, draw, maxSize, rgb) {
   const {
     night = false,
     moonRadius = 0.018,
@@ -43,7 +44,7 @@ export function createSky(world, uniforms, volume, shader, post, draw, maxSize) 
   } = world.atmosphere ?? {}
   const below = new T.Vector3(0, -1, 0)
   const sun = world.lighting.sun
-  const airView = panorama(256)
+  const airView = panorama(256, rgb)
   const fast = panorama(512)
   const full = panorama(Math.min(maxSize, 2560))
   Object.assign(uniforms, {

@@ -1,21 +1,31 @@
-export default function finishes(cases) {
+// Only splice branches whose local material IDs exist in this world.
+// Porcelain shares the gloss branch after the HDR glaze remapping.
+export default function finishes(cases, types) {
+  function branch(keys, body) {
+    const ids = keys.filter((key) => types[key] != null || (key === 'gloss' && types.porcelain != null))
+    if (!ids.length) return ''
+    const test = ids.map((key) => 'kind==MAT_' + key.toUpperCase()).join('||')
+    return `if(${test}){${body}
+        return;
+    }`
+  }
   return /* glsl */ `
 void baseFinish(vec2 uv, float kind, inout vec3 n, inout vec3 diffuse, inout vec3 f0, inout float rough, inout float reflection, inout bool coated,float drainage,inout vec3 emitted){
     ${cases}
-    if(kind==MAT_METALLICPAINT){
+    ${branch(['metallicPaint'], /* glsl */ `
         // Pigmented metallic base beneath a smooth dielectric top coat.
         // Keep a diffuse component so paint remains readable without reflections.
         n=normalize(N)*(gl_FrontFacing?1.:-1.);
         diffuse=mat.rgb*.72;
         f0=vec3(.055)+mat.rgb*.30;
         rough=.21;
-        coated=true;
-    }else if(kind==MAT_CLEARCOAT){
+        coated=true;`)}
+    ${branch(['clearcoat'], /* glsl */ `
         diffuse=mat.rgb;
         f0=vec3(.075)+mat.rgb*.08;
         rough=.145;
-        coated=true;
-    }else if(kind==MAT_TILE) {
+        coated=true;`)}
+    ${branch(['tile'], /* glsl */ `
         int pattern=tilePattern();
         bool mosaic=pattern==2;
         bool plank=pattern==1;
@@ -40,16 +50,16 @@ void baseFinish(vec2 uv, float kind, inout vec3 n, inout vec3 diffuse, inout vec
         }
         diffuse=mat.rgb*(mosaic?.46+grain-.22*grout:.957+grain-.27*grout);
         rough=.44+.19*grout;
-        n=bump(normalize(N)*(gl_FrontFacing?1.:-1.),grain*.0017-grout*.0005);
-    }else if(kind==MAT_MIRROR){
+        n=bump(normalize(N)*(gl_FrontFacing?1.:-1.),grain*.0017-grout*.0005);`)}
+    ${branch(['mirror'], /* glsl */ `
         diffuse=mat.rgb*vec3(.52,.56,.58);
         n=normalize(N)*(gl_FrontFacing?1.:-1.);
-        f0=vec3(.38);rough=.125;
-    }else if(kind==MAT_PAINT || kind==MAT_GLOSS){
+        f0=vec3(.38);rough=.125;`)}
+    ${branch(['paint', 'gloss'], /* glsl */ `
         diffuse=mat.rgb*(.991+.019*noise(uv*81.));
         n=normalize(N)*(gl_FrontFacing?1.:-1.);
-        rough=kind==MAT_PAINT?.865:.20;
-    }else if(kind==MAT_HARDWOOD) {
+        rough=kind==MAT_PAINT?.865:.20;`)}
+    ${branch(['hardwood'], /* glsl */ `
         // Short lengths of blond maple with staggered butt joints.
         vec2 q=vec2(P.x/.061,P.z);
         float row=floor(q.x);
@@ -67,22 +77,22 @@ void baseFinish(vec2 uv, float kind, inout vec3 n, inout vec3 diffuse, inout vec
         diffuse.b*=.906+.152*figure;
         rough=.274+.096*seed+.055*figure;
         f0=vec3(.042);
-        n=bump(n,.00026*surface-.00023*gap);
-    }else if(kind==MAT_LINEN||kind==MAT_SHADE) {
+        n=bump(n,.00026*surface-.00023*gap);`)}
+    ${branch(['linen', 'shade'], /* glsl */ `
         diffuse=mat.rgb*weave(uv)*(.971+.07*noise(uv*117.));
-        rough=.87;
-    }else if(kind==MAT_RUG) {
+        rough=.87;`)}
+    ${branch(['rug'], /* glsl */ `
         vec2 p=uv*vec2(40.,18.);
         float r=p.y+abs(fract(p.x)-.5)*1.1;
         float zig=stitch(r,.225)*(.94+.06*sin(55.*r));
         diffuse*=mix(.52,1.39,zig)*weave(uv);
-        rough=.89;
-    }else if(kind==MAT_QUARTZ) {
+        rough=.89;`)}
+    ${branch(['quartz'], /* glsl */ `
         float quartz=pow(noise(uv*490.),3.);
         diffuse*=.79+1.55*quartz;
         diffuse+=.0014*noise(uv*22.);
-        rough=.206+.08*quartz;
-    }else if(kind==MAT_PRINT) {
+        rough=.206+.08*quartz;`)}
+    ${branch(['print'], /* glsl */ `
         // Small abstract prints. The patterns are wholly procedural.
         vec2 p=coord-.5;
         float phase=mat.r*13.+mat.b*23.;
@@ -95,12 +105,12 @@ void baseFinish(vec2 uv, float kind, inout vec3 n, inout vec3 diffuse, inout vec
         if(length(p-vec2(.14,.21))<.092)c=vec3(.863,.477,.174);
         if(square(p+vec2(.163,.076),vec2(.066,.261))<0.)c=mix(c,vec3(.134,.209,.219),.83);
         if(max(abs(p.x),abs(p.y))>.46)c=base;
-        diffuse=c*(.93+.13*noise(uv*178.));
-    }else if(kind==MAT_SCREEN) {
+        diffuse=c*(.93+.13*noise(uv*178.));`)}
+    ${branch(['screen'], /* glsl */ `
         f0=vec3(.069,.073,.078);
         n=normalize(N)*(gl_FrontFacing?1.:-1.);
-        diffuse=mat.rgb*.22;rough=.185;
-    }else if(kind==MAT_PATTERN||kind==MAT_DAMASK||kind==MAT_BROCADE) {
+        diffuse=mat.rgb*.22;rough=.185;`)}
+    ${branch(['pattern', 'damask', 'brocade'], /* glsl */ `
         vec2 q=uv*vec2(5.4,4.17);
         q.x+=.5*mod(floor(q.y),2.);
         q=abs(fract(q)-.5);
@@ -114,13 +124,13 @@ void baseFinish(vec2 uv, float kind, inout vec3 n, inout vec3 diffuse, inout vec
             float t=fract(coord.x+.16*coord.y);
             vec3 a=vec3(.307,.058,.044),b=vec3(.493,.382,.085),c=vec3(.244,.165,.118);
             diffuse=mix(mix(a,b,smoothstep(.31,.39,t)),c,smoothstep(.66,.70,t))*(.918+.35*motif);
-        }
-    }else if(kind==MAT_MASONRY) {
+        }`)}
+    ${branch(['masonry'], /* glsl */ `
         vec2 q=vec2((P.x-P.z)*1.85,P.y*6.);
         q.x+=.5*floor(q.y);
         float gap=max(stitch(q.x,.003),stitch(q.y,.005));
-        diffuse*=(1.-gap*.109)*(.832+.148*noise(q*vec2(3.,13.))+.22*hash(floor(q)));
-    }else if(kind==MAT_COMPOSITE) {
+        diffuse*=(1.-gap*.109)*(.832+.148*noise(q*vec2(3.,13.))+.22*hash(floor(q)));`)}
+    ${branch(['composite'], /* glsl */ `
         // Follow the grain along Z and offset the pattern
         // at every joint. Narrow embossing fades out at grazing angles.
         float row=P.x/boardPitch;
@@ -141,16 +151,16 @@ void baseFinish(vec2 uv, float kind, inout vec3 n, inout vec3 diffuse, inout vec
         diffuse=mat.rgb*tint*tone*(.77+.23*edge);
         n=bump(normalize(N)*(gl_FrontFacing?1.:-1.),.00029*grain+.00075*groove+.0012*edge);
         f0=vec3(.039);
-        rough=.6+.13*strand-.067*ribbon;
-    }else if(kind==MAT_BRICK) {
+        rough=.6+.13*strand-.067*ribbon;`)}
+    ${branch(['brick'], /* glsl */ `
         vec2 q=uv/vec2(.24,.082);
         q.x+=.5*floor(q.y);
         float gap=max(stitch(q.x,.016),stitch(q.y,.049));
         diffuse=mix(diffuse*(.742+.46*hash(floor(q))+.174*noise(uv*148.)),vec3(.6,.52,.44),gap*.84);
-        n=bump(n,.00041*noise(q*16.)-.0017*gap);
-    }else if(kind==MAT_GLASS){
-        diffuse=vec3(.038,.043,.047);f0=vec3(.078);rough=.077;
-    }else if(kind==MAT_STEEL) {
+        n=bump(n,.00041*noise(q*16.)-.0017*gap);`)}
+    ${branch(['glass'], /* glsl */ `
+        diffuse=vec3(.038,.043,.047);f0=vec3(.078);rough=.077;`)}
+    ${branch(['steel'], /* glsl */ `
         // Clean stainless steel. Use the stamped normals instead of the shared
         // weathered metal texture, and soften fine brushing in the distance.
         n=normalize(N)*(gl_FrontFacing?1.:-1.);
@@ -161,15 +171,14 @@ void baseFinish(vec2 uv, float kind, inout vec3 n, inout vec3 diffuse, inout vec
         float openLight=1.-depth*.165;
         f0=mat.rgb*openLight*(1.+.17*brushing);
         rough=mix(.339,.191,polished)+.048*brushing;
-        diffuse=mat.rgb*mix(.195,.064,polished)*openLight;
-    }else if(kind==MAT_CHEVRON||kind==MAT_STRIPE||kind==MAT_LATTICE) {
+        diffuse=mat.rgb*mix(.195,.064,polished)*openLight;`)}
+    ${branch(['chevron', 'stripe', 'lattice'], /* glsl */ `
         vec2 p=coord;
         float q=kind==MAT_LATTICE?29.:4.;
         float chevron=stitch(q*p.y+abs(fract(p.x*q*.55)-.5)*1.5,.16);
         float a=kind==MAT_CHEVRON?chevron:kind==MAT_STRIPE?1.-stitch(p.y*11.+abs(fract(p.x*6.)-.5),.095):
          .25+.52*stitch(p.x*33.+p.y*33.,.205)*stitch(p.x*33.-p.y*33.,.32);
-        diffuse=mix(vec3(.029,.049,.102),vec3(.90,.858,.716),a)*weave(uv);
-    }
+        diffuse=mix(vec3(.029,.049,.102),vec3(.90,.858,.716),a)*weave(uv);`)}
 }
 `
 }

@@ -4,6 +4,9 @@ import { PNG } from 'pngjs'
 import assert from 'node:assert/strict'
 mkdirSync('.bake', { recursive: true })
 const { browser, page, errors } = await launch(1600, 900)
+page.on('console', (m) => {
+  if (m.type() === 'warning' && /shader failure/i.test(m.text())) errors.push(m.text())
+})
 const network = []
 page.on('request', (r) => {
   if (r.url().startsWith('http')) network.push(r.url())
@@ -38,6 +41,7 @@ try {
   })
   const t = await frames(20)
   console.log(gpu, '1600x900, mean RAF over 120 frames:', (120000 / ((await frames(120)) - t)).toFixed(1))
+  assert.deepEqual(errors, [], 'initial HDR draw')
   const a = await snap()
   await frames(10)
   const b = await snap()

@@ -1,7 +1,7 @@
 import { Matrix4 } from 'three'
 import { surfaceLayers } from './detail.js'
 import detail from '../shaders/detail.glsl.js'
-import { scalar as f } from './regions.js'
+import { member, scalar as f } from './regions.js'
 import { addTerrainPresets } from '../materials/terrain.js'
 import projectionCode from '../shaders/projection.glsl.js'
 import finishes from '../shaders/finishes.glsl.js'
@@ -26,10 +26,14 @@ function customSurface(shader, uniforms) {
 export function surfacePlan(rendering = {}) {
   const { materials = {}, groundShadows = [] } = rendering
   const { types = {}, surfaces = [], leds = [] } = materials
+  if (materials.frontSide != null && (!Array.isArray(materials.frontSide) ||
+    !materials.frontSide.every((id) => Number.isSafeInteger(id) && id >= 0)))
+    throw RangeError('Expected frontSide material IDs')
   const plan = { uniforms: {}, defines: {}, maps: [], helpers: [], cases: [] }
   addTerrainPresets(plan, rendering)
   const ids = new Set(Object.values(types))
   const slots = new Map()
+  const blended = new Map()
   const unit = (x) => Number.isFinite(x) && x >= 0 && x <= 1
   if (!Array.isArray(leds)) throw TypeError('Expected an LED material array')
   for (const id of leds) {
@@ -54,6 +58,7 @@ export function surfacePlan(rendering = {}) {
     const {
       id,
       texture,
+      alphaMode = 'opaque',
       projection = 'uv',
       tileSize = 1,
       relief = 0,
@@ -64,6 +69,8 @@ export function surfacePlan(rendering = {}) {
     if (!Number.isSafeInteger(id) || id < 0 || ids.has(id))
       throw RangeError('Invalid or duplicate surface ID')
     ids.add(id)
+    if (alphaMode !== 'opaque' && (alphaMode !== 'blend' || texture == null))
+      throw RangeError('Expected an opaque surface or a blended surface with a texture')
     if (!['uv', 'xz', 'triplanar'].includes(projection)) throw RangeError('Invalid surface projection')
     if (
       !Number.isFinite(tileSize) ||
@@ -94,7 +101,8 @@ export function surfacePlan(rendering = {}) {
         texel = `texture(${map},${uv}/${f(tileSize)})`
       }
     }
-    plan.reflections ||= reflection > 0
+    if (alphaMode === 'blend') blended.set(id, texel)
+    else plan.reflections ||= reflection > 0
     plan.cases.push(`if(kind==${f(id)}){
         vec4 texel=${texel};
         diffuse=mat.rgb*texel.rgb;
@@ -108,6 +116,16 @@ export function surfacePlan(rendering = {}) {
     }`)
   }
   const rules = surfaceLayers(plan, rendering.materials?.layers)
+  if (blended.size) {
+    plan.defines.BLENDED_SURFACE = member('materialOf(pigment.w)', [...blended.keys()])
+    const coverage = Array.from(blended, ([id, texel]) => `if(id==${f(id)})return ${texel}.a;`)
+    plan.helpers.push(`#ifdef BLEND_PASS
+      float surfaceCoverage(float id){
+        ${coverage.join('\n')}
+        return 1.;
+      }
+    #endif`)
+  }
   const scatter = rendering.reflections?.scatter ?? plan.scatter
   if (typeof scatter !== 'boolean') throw TypeError('Expected boolean reflections.scatter')
   if (plan.reflections && scatter) plan.defines.SCATTER_HIGHLIGHTS = 1
@@ -115,12 +133,13 @@ export function surfacePlan(rendering = {}) {
   const { maps, uniforms, defines, reflections } = plan
   return {
     maps,
+    blended,
     uniforms,
     defines,
     reflections,
     custom: customSurface(rendering.materials?.shader, uniforms),
     shader: rendering.materials
-      ? [...plan.helpers, finishes(plan.cases.join('\n')), detail(rules)].join('\n')
+      ? [...plan.helpers, finishes(plan.cases.join('\n'), types), detail(rules)].join('\n')
       : '',
   }
 }

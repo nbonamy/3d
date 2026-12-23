@@ -36,10 +36,11 @@ export function createBuilder(atlasSize, seed) {
       count = position.count
     const lm = new T.BufferAttribute(new Float32Array(count * 2).fill(-1), 2)
     const pigment = new T.BufferAttribute(new Float32Array(count * 4), 4)
-    const edge = new T.BufferAttribute(new Float32Array(count * 2), 2)
-    const rotation = new T.BufferAttribute(new Float32Array(count * 4), 4)
-    for (let i = 0; i < count; i++) rotation.setXYZW(i, ...spin)
-    g.setAttribute('spin', rotation)
+    if (spin[3]) {
+      const rotation = new T.BufferAttribute(new Float32Array(count * 4), 4)
+      for (let i = 0; i < count; i++) rotation.setXYZW(i, ...spin)
+      g.setAttribute('spin', rotation)
+    }
     if (mat) {
       const tint = mat[3] < 2 ? 0.85 + random() * 0.29 : 1
       for (let i = 0; i < count; i++) pigment.setXYZW(i, mat[0] * tint, mat[1] * tint, mat[2] * tint, mat[3])
@@ -47,6 +48,8 @@ export function createBuilder(atlasSize, seed) {
     if (density) {
       if (traceCount !== undefined || count !== 24)
         throw Error('Atlas charts require a static box with six independent faces')
+      const edge = new T.BufferAttribute(new Float32Array(count * 2), 2)
+      g.setAttribute('edge', edge)
       const read = (i) => new T.Vector3().fromBufferAttribute(position, i)
       for (let i = 0; i < 24; i += 4) {
         const p = read(i),
@@ -61,7 +64,6 @@ export function createBuilder(atlasSize, seed) {
     }
     g.setAttribute('lm', lm)
     if (mat) g.setAttribute('pigment', pigment)
-    g.setAttribute('edge', edge)
     vertex += count
     parts.push(g)
   }
@@ -84,6 +86,14 @@ export function createBuilder(atlasSize, seed) {
   }
   function finish() {
     pack(charts, atlasSize)
+    // mergeGeometries needs matching layouts. Avoid allocating and uploading
+    // 24 bytes per vertex in worlds without spinning parts or chart bevels.
+    for (const [key, width] of [['spin', 4], ['edge', 2]]) {
+      if (!parts.some((g) => g.hasAttribute(key))) continue
+      for (const g of parts)
+        if (!g.hasAttribute(key))
+          g.setAttribute(key, new T.BufferAttribute(new Float32Array(g.attributes.position.count * width), width))
+    }
     const geometry = mergeGeometries(parts)
     const { lm } = geometry.attributes
     for (const { x, y, w, h, offset } of charts)

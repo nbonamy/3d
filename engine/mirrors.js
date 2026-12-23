@@ -8,6 +8,7 @@ export function createMirrors(
   camera,
   mesh,
   uniforms,
+  rgb = { type: T.HalfFloatType },
 ) {
   const { Vector3: V } = T
   const mirrors = panes.map(({ center, normal, size: [w, h], visibleFrom }, index) => {
@@ -21,7 +22,7 @@ export function createMirrors(
     const region = visibleFrom && new T.Box3(new V(...visibleFrom[0]), new V(...visibleFrom[1]))
     return { point, axis, right, w, h, bounds, region, index }
   })
-  const target = new T.WebGLRenderTarget(...resolution, { type: T.HalfFloatType })
+  const target = new T.WebGLRenderTarget(...resolution, rgb)
   const eye = new T.PerspectiveCamera(),
     scene = new T.Scene(),
     frustum = new T.Frustum(),
@@ -71,7 +72,8 @@ export function createMirrors(
     eye.lookAt(forward.copy(eye.position).add(axis))
     eye.projectionMatrix.makePerspective(x - w / 2, x + w / 2, y + h / 2, y - h / 2, depth + 0.002, far)
     eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert()
-    scene.background.setRGB(...uniforms.skyTint.value.toArray()).multiplyScalar(tint)
+    const sky = uniforms.skyTint.value
+    scene.background.setRGB(sky.x, sky.y, sky.z).multiplyScalar(tint)
     const previous = renderer.getRenderTarget()
     try {
       renderer.setRenderTarget(target)

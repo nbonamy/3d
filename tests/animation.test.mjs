@@ -123,6 +123,42 @@ test('a clock drives clips in seconds with pause, seeking, speed and a held fina
   player.dispose()
 })
 
+test('seeking restores a fresh pose before procedural adjustments, even on held keys', () => {
+  const { root, skeleton } = chain()
+  const [hip, knee, foot] = skeleton.bones
+  const clip = new T.AnimationClip('Reach', 1, [
+    new T.VectorKeyframeTrack('hip.position', [0, 1], [0, 1, 0, 0, 0, 0]),
+    new T.QuaternionKeyframeTrack('knee.quaternion', [0], [0, 0, 0, 1]),
+    new T.NumberKeyframeTrack('foot.position[x]', [0], [0.2]),
+  ])
+  const player = createAnimator(root, [clip])
+  const action = player.play('Reach', { speed: 2, loop: false })
+  player.paused = true
+  foot.position.z = 0.4
+  hip.rotation.y = 0.7
+  for (const t of [0.25, 0.25, 0.25, 0.5, 1, 1, 0.25]) {
+    player.seek(t)
+    close(hip.position.y, 1 - t)
+    close(knee.quaternion.w, 1)
+    close(foot.position.x, 0.2)
+    close(v().setFromMatrixPosition(foot.matrixWorld).y, -1 - t)
+    close(foot.position.z, 0.4)
+    close(hip.rotation.y, 0.7)
+    hip.position.y -= 0.1
+    knee.rotateZ(0.3)
+    foot.position.x -= 0.2
+  }
+  assert.equal(player.current, action)
+  player.paused = false
+  player.update(0.125)
+  close(hip.position.y, 0.5)
+  player.stop()
+  close(hip.position.y, 0)
+  close(foot.position.x, 0)
+  close(foot.position.z, 0.4)
+  player.dispose()
+})
+
 test('interrupted crossfades are continuous and do not leave residual weights', () => {
   const { root, bone } = chain()
   const clips = [1, 3, 6].map(

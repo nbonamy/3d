@@ -13,6 +13,7 @@ try {
   const {
     layers,
     custom,
+    coverage,
     gallery: results,
   } = await page.evaluate(async () => {
     const { createEngine, createModelBuilder } = await import('/engine/index.js')
@@ -209,15 +210,119 @@ try {
       engine.dispose()
       return result
     }
+    async function filteredAlpha(mode) {
+      const { DataUtils, PlaneGeometry, Matrix4 } = await import('/node_modules/three/build/three.module.js')
+      const canvas = document.createElement('canvas')
+      const engine = createEngine(canvas, { mode })
+      const screen = {}
+      // Transparent, half covered, opaque, then a subpixel grating with 50% coverage.
+      print.width = 1024
+      ctx.fillStyle = 'rgba(255,255,255,.5)'
+      ctx.fillRect(256, 0, 256, 32)
+      ctx.fillStyle = 'white'
+      ctx.fillRect(512, 0, 256, 32)
+      for (let x = 768; x < 1024; x += 2) ctx.fillRect(x, 0, 1, 32)
+      const scene = await engine.load({
+        build() {
+          const b = createModelBuilder(32)
+          b.movable({}, () => b.box(0, 0, -0.5, 6, 3, 0.1, [0, 0, 0.8, 8]))
+          b.section(2, () => b.movable({}, () => b.box(0, 0.38, 0.4, 6, 0.3, 0.1, [0, 0.8, 0, 8])))
+          b.section(1, () => b.movable(screen, () => b.emit(new PlaneGeometry(4, 2), [1, 0, 0, 19])))
+          return b.finish()
+        },
+        textures: { fabric: print.toDataURL() },
+        aperture: 0,
+        lighting: { sun: [0, 0, 1], sunlight: [0.8, 0.8, 0.8], ambient: 0.4 },
+        rendering: {
+          camera: { fov: 90 },
+          sections: { stride: 32, scenery: [2] },
+          materials: { surfaces: [{ id: 19, texture: 'fabric', alphaMode: 'blend' }] },
+          shadow: { size: 128 },
+          temporal: false,
+          volumetrics: false,
+          environmentReflections: false,
+          occlusion: { strength: 0 },
+        },
+      })
+      scene.resize(320, 160)
+      scene.camera.position.set(0, 0, 2)
+      const gl = scene.renderer.getContext()
+      function pixel(x, y = 80) {
+        const out = new Uint8Array(4)
+        gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, out)
+        return [...out].slice(0, 3)
+      }
+      scene.render(0)
+      const samples = [100, 140, 180, 220].map((x) => pixel(x))
+      const front = pixel(180, 99)
+      // HDR alpha belongs to the opaque object behind the sheet, or the scenery in front.
+      function tag(x, y) {
+        const rgba = new Uint16Array(4)
+        scene.renderer.readRenderTargetPixels(scene.uniforms.sceneImage.value.renderTarget, x, y, 1, 1, rgba)
+        return DataUtils.fromHalfFloat(rgba[3])
+      }
+      const tags = scene.mode === 'hdr' ? [tag(140, 80), tag(180, 99)] : []
+      // A stream can shrink its active range or overwrite the triangle list.
+      // The translucent sheet must disappear with the rest of that range.
+      const { geometry } = scene.model
+      const { first, length } = scene.model.movableRanges(screen)[0]
+      geometry.setDrawRange(0, first)
+      scene.render(0)
+      const clipped = pixel(180)
+      geometry.setDrawRange(0, Infinity)
+      const original = geometry.index.array.slice(first, first + length)
+      geometry.index.array.copyWithin(first, 0, length)
+      geometry.index.needsUpdate = true
+      scene.render(0)
+      const reindexed = pixel(180)
+      geometry.index.array.set(original, first)
+      geometry.index.needsUpdate = true
+      scene.render(0)
+      const restored = pixel(180)
+      scene.model.updateTransform(screen, new Matrix4().makeTranslation(4, 0, 0))
+      scene.render(1)
+      const behind = pixel(180)
+      const result = {
+        mode: scene.mode,
+        supported: engine.supportsSurfaceAlpha,
+        samples,
+        front,
+        tags,
+        clipped, reindexed, restored,
+        behind,
+        error: gl.getError(),
+      }
+      engine.dispose()
+      return result
+    }
     const custom = [await customSurface('auto'), await customSurface('basic')]
     const layers = [await layered('auto'), await layered('basic')]
     return {
       layers,
       custom,
       gallery: [await gallery('auto', 1), await gallery('auto', 0), await gallery('basic', 1)],
+      coverage: [await filteredAlpha('auto'), await filteredAlpha('basic')],
     }
   })
   assert.deepEqual(errors, [])
+  assert.deepEqual(
+    coverage.map((c) => c.mode),
+    ['hdr', 'basic'],
+  )
+  assert.deepEqual(coverage[0].tags, [2, 1])
+  for (const { supported, samples, front, behind, clipped, reindexed, restored, error } of coverage) {
+    const [clear, half, solid, fine] = samples
+    const details = JSON.stringify({ samples, front, behind })
+    assert.equal(error, 0)
+    assert.ok(clear[2] > half[2] + 10 && half[2] > solid[2] + 20, details)
+    assert.ok(clear[0] + 20 < half[0] && half[0] + 10 < solid[0], details)
+    assert.ok(Math.abs(fine[2] - half[2]) < 15, details)
+    assert.ok(front[1] > front[0] + 60 && behind[2] > behind[0] + 60, details)
+    for (const pixel of [clipped, reindexed]) assert.ok(pixel[2] > pixel[0] + 60, JSON.stringify(pixel))
+    assert.ok(restored[0] > restored[2] + 60, JSON.stringify(restored))
+    assert.equal(supported, true)
+  }
+  console.log('✓ mapped alpha preserves fine coverage, depth and live transforms in HDR and basic')
   assert.deepEqual(
     custom.map((r) => r.mode),
     ['hdr', 'basic'],

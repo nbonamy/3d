@@ -52,7 +52,7 @@ export function environment(rendering, camera, u, relight) {
   function update({ overview = false, reducedMotion = false, seconds = 0 } = {}) {
     if (!look) return false
     if (exposure) {
-      const { outside, night = 0, day = 0, overviewScale = 1, steps = 56, overviewSteps = steps } = exposure
+      const { outside, night = 0, day = 0, overviewScale = 1, steps = rendering.volumetrics?.steps ?? 56, overviewSteps = steps } = exposure
       const p = camera.position
       const outdoor = outside
         ? Math.min(1, Math.max(0, p.x * outside[0] + p.y * outside[1] + p.z * outside[2] + outside[3]))

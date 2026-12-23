@@ -29,13 +29,16 @@ vec3 starlight(vec3 d,float footprint){
     float dust=turbulence(p*24.);
     float lane=lat+.18*(dust-.5);
     float band=exp(-43.*lane*lane);
-    float filament=turbulence(p*62.+dust);
-    float clumps=smoothstep(.17,.86,.56*dust+.44*filament);
-    vec3 gas=mix(vec3(.039,.074,.157),vec3(.166,.132,.124),clumps*clumps);
-    float split=1.-.89*exp(-924.*lane*lane)*smoothstep(.26,.67,dust);
-    vec3 nebulae=gas*band*clumps*clumps*split;
     vec3 stars=starLayer(uv*72.,3.1,footprint*72.)+.54*starLayer(uv*155.,41.2,footprint*155.);
-    stars+=band*.42*starLayer(uv*309.,158.,footprint*309.);
+    vec3 nebulae=vec3(0.);
+    if(band>.005){
+        float filament=turbulence(p*62.+dust);
+        float clumps=smoothstep(.17,.86,.56*dust+.44*filament);
+        vec3 gas=mix(vec3(.039,.074,.157),vec3(.166,.132,.124),clumps*clumps);
+        float split=1.-.89*exp(-924.*lane*lane)*smoothstep(.26,.67,dust);
+        nebulae=gas*band*clumps*clumps*split;
+        stars+=band*.42*starLayer(uv*309.,158.,footprint*309.);
+    }
     return (stars*(.53+1.47*band)+nebulae)*smoothstep(.013,.23,d.y)*skyStyle.y;
 }
 float crater(vec2 p){
@@ -81,7 +84,7 @@ vec3 skyRadiance(vec3 d){
     float footprint=clamp(max(length(dFdx(d)),length(dFdy(d))),.0001,.018);
     float night=nightFraction();
     float overcast=smoothstep(.25,.97,skyWeather.x);
-    float wisps=cirrus(d)*(.27-.10*overcast);
+    float wisps=field.a>.005 && d.y>.015?cirrus(d)*(.27-.10*overcast):0.;
     vec3 direct,ambient;
     cloudLight(overcast,direct,ambient);
     field.rgb=mix(field.rgb,ambient+direct*.85,wisps*field.a);

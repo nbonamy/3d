@@ -13,13 +13,13 @@ try {
   const results = await page.evaluate(async () => {
     const { createEngine, createModelBuilder } = await import('/engine/index.js')
     const canvas = document.querySelector('canvas')
-    async function check(mode, reflections) {
+    async function check(mode, reflections, compact = false) {
       const engine = createEngine(canvas, { mode })
       const part = {}
       const second = {}
       const scene = await engine.load({
         build() {
-          const b = createModelBuilder(64)
+          const b = createModelBuilder(64, { gpuTransforms: compact })
           b.box(0, -0.05, 0, 20, 0.1, 50, [0.08, 0.08, 0.08, 26], 0, [0.12, 0, 0])
           b.movable(part, () => {
             b.box(0, 0.68, 0, 2, 0.8, 1, [0.025, 0.04, 0.15, 27])
@@ -31,7 +31,9 @@ try {
         aperture: 0,
         environment: { center: [4, 2, 0], resolution: 64 },
         rendering: {
-          shadow: { size: 128 },
+          renderScale: compact ? 0.75 : 1,
+          compactHDR: compact,
+          shadow: { size: 128, secondarySamples: compact ? 1 : 9 },
           temporal: false,
           volumetrics: false,
           reflections,
@@ -153,12 +155,15 @@ try {
       engine.dispose()
       return result
     }
-    return [await check('auto', true), await check('auto', false), await check('basic', false)]
+    return [
+      await check('auto', true), await check('auto', false), await check('basic', false),
+      await check('auto', { scale: 0.5 }, true), await check('basic', false, true),
+    ]
   })
   assert.deepEqual(errors, [])
   assert.deepEqual(
     results.map((r) => r.mode),
-    ['hdr', 'hdr', 'basic'],
+    ['hdr', 'hdr', 'basic', 'hdr', 'basic'],
   )
   for (const { err, dark, lit, uncovered, hazy, spray, gone } of results) {
     assert.equal(err, 0)

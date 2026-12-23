@@ -14,7 +14,9 @@ uniform sampler2D stoneMap, bronzeMap, lightmap;
 uniform samplerCube radiance;
 uniform sampler2D mirror,mirrorDepth;
 uniform mat4 mirrorMatrix;
+#ifndef SINGLE_SECONDARY_SHADOW
 uniform int pass;
+#endif
 uniform vec3 environmentCenter;
 uniform float environmentExclusion;
 #if LAMP_COUNT > 0
@@ -24,13 +26,14 @@ uniform vec2 lampRange;
 out vec4 color;
 
 vec3 fresnel(vec3 f0,float cosine){
-    return f0+(1.-f0)*pow(clamp(1.-cosine,0.,1.),5.);
+    float a=clamp(1.-cosine,0.,1.),squareA=a*a;
+    return f0+(1.-f0)*(squareA*squareA*a);
 }
 // Isotropic GGX with correlated Smith visibility. Light units are irradiance/pi.
 vec3 brdf(vec3 n,vec3 v,vec3 l,vec3 diffuse,vec3 f0,float rough){
     vec3 h=normalize(v+l);
     float nl=max(0.,dot(n,l)), nv=max(.001,dot(n,v)), nh=max(0.,dot(n,h));
-    float a2=pow(rough,4.);
+    float a=rough*rough,a2=a*a;
     float q=nh*nh*(a2-1.)+1.;
     float D=a2/max(1e-7,q*q);
     float vis=.5/max(.0001,nl*sqrt(nv*nv*(1.-a2)+a2)+nv*sqrt(nl*nl*(1.-a2)+a2));

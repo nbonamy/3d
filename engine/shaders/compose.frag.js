@@ -1,8 +1,7 @@
 export default /* glsl */ `
 uniform sampler2D sceneImage,fogImage;
 uniform float shafts,frame,aoRotation,aoStrength;
-float occlusion(vec3 p){
-    vec3 n=normalize(cross(dFdx(p),dFdy(p)));
+float occlusion(vec3 p,vec3 n){
     vec2 size=vec2(textureSize(zBuffer,0));
     float theta=fract(hash(gl_FragCoord.xy)+frame*aoRotation)*6.283;
     vec2 off=vec2(cos(theta),sin(theta));
@@ -17,15 +16,9 @@ float occlusion(vec3 p){
     }
     return clamp(1.-ao*.158*aoStrength,.37,1.);
 }
-uniform vec3 haze;
-uniform float hazeDensity,sunGlow;
 #ifdef SCREEN_REFLECTIONS
 uniform mat4 sceneProjection;
 uniform float reflectionDistance,reflectionRipple;
-vec2 projectUV(vec3 p){
-    vec4 clip=sceneProjection*vec4(p,1.);
-    return clip.xy/clip.w*.5+.5;
-}
 // Trace in view space against this frame's opaque depth. The material already
 // reflects the environment, so misses and objects outside the view need no fill.
 vec3 reflectedLight(vec3 p,vec3 n,vec3 base,float film){
@@ -43,29 +36,34 @@ vec3 reflectedLight(vec3 p,vec3 n,vec3 base,float film){
 #else
     n=normalize(n+vec3(ripple.x,ripple.y,0.)*(.018+.12*rough)*reflectionRipple);
 #endif
-    vec3 ray=reflect(normalize(p),n);
+    vec3 incident=normalize(p);
+    vec3 ray=reflect(incident,n);
+    vec4 clip0=sceneProjection*vec4(p,1.);
+    vec4 clipDir=sceneProjection*vec4(ray,0.);
+    vec2 size=vec2(textureSize(sceneImage,0));
     float t=.055;
     for(int i=0;i<48 && t<reflectionDistance;i++){
         float prior=t;
         t=min(t*1.14+.055,reflectionDistance);
-        vec3 q=p+ray*t;
-        if(q.z>=-clipRange.x)break;
-        vec2 uv=projectUV(q);
+        vec4 clip=clip0+t*clipDir;
+        if(clip.w<=clipRange.x)break;
+        vec2 uv=clip.xy/clip.w*.5+.5;
         if(any(lessThan(uv,vec2(0.)))||any(greaterThanEqual(uv,vec2(1.))))break;
-        float delta=-q.z-linearDepth(textureLod(zBuffer,uv,0.).r);
+        float delta=clip.w-linearDepth(textureLod(zBuffer,uv,0.).r);
         if(delta<=.015)continue;
         // At grazing angles several steps can still land in the originating
         // surface texel. Keep marching until we actually reach a reflector.
-        if(texelFetch(sceneImage,ivec2(uv*vec2(textureSize(sceneImage,0))),0).a<0.)continue;
+        if(texelFetch(sceneImage,ivec2(uv*size),0).a<0.)continue;
         if(delta>t-prior+.38)break;
         for(int j=0;j<5;j++){
             float mid=(prior+t)*.5;
-            q=p+ray*mid;
-            uv=projectUV(q);
-            if(-q.z>linearDepth(textureLod(zBuffer,uv,0.).r))t=mid;
+            clip=clip0+mid*clipDir;
+            uv=clip.xy/clip.w*.5+.5;
+            if(clip.w>linearDepth(textureLod(zBuffer,uv,0.).r))t=mid;
             else prior=mid;
         }
-        uv=projectUV(p+ray*t);
+        clip=clip0+t*clipDir;
+        uv=clip.xy/clip.w*.5+.5;
         vec4 hit=textureLod(sceneImage,uv,0.);
         if(hit.a<0.)break;
 #ifdef SCATTER_HIGHLIGHTS
@@ -91,32 +89,72 @@ vec3 reflectedLight(vec3 p,vec3 n,vec3 base,float film){
 #ifdef SCATTER_HIGHLIGHTS
         light+=highlights*(.08+.24*rough);
 #endif
-        float grazing=pow(1.-clamp(abs(dot(normalize(p),n)),0.,1.),5.);
+        float grazing=pow(1.-clamp(abs(dot(incident,n)),0.,1.),5.);
         return mix(base,light,mix(film,sqrt(film),grazing)*fade);
     }
     return base;
 }
 #endif
+#if defined(REDUCED_AO) || defined(REDUCED_REFLECTIONS)
+uniform sampler2D aoImage,reflectionImage;
+// The fourth component stores eye depth, or zero for a missing reflection.
+// Weight the four neighboring texels before interpolation to reject edges.
+vec3 upsample(sampler2D image,float z,vec3 fallback){
+    vec2 grid=st*vec2(textureSize(image,0))-.5;
+    ivec2 extent=textureSize(image,0)-1;
+    vec2 f=fract(grid);
+    vec3 sum=vec3(0.);
+    float total=0.;
+    for(int y=0;y<2;y++)for(int x=0;x<2;x++){
+        ivec2 at=clamp(ivec2(floor(grid))+ivec2(x,y),ivec2(0),extent);
+        vec4 tap=texelFetch(image,at,0);
+        vec2 weights=mix(1.-f,f,vec2(x,y));
+        float w=weights.x*weights.y*(1.-smoothstep(.0,.08+.04*z,abs(tap.a-z)));
+        if(tap.a>0.){sum+=tap.rgb*w;total+=w;}
+    }
+    return total>.0001?sum/total:fallback;
+}
+#endif
 void main(){
-    vec3 p=positionAt(st);
+    float z=texture(zBuffer,st).r;
+    vec3 p=viewPosition(st,viewDepth(z));
+    // Derivatives must be taken before diverging at a skyline.
+    vec3 n=normalize(cross(dFdx(p),dFdy(p)));
+#ifdef AO_PASS
+    float ao=z<1.?occlusion(p,n):1.;
+    color=vec4(ao,0.,0.,-p.z);
+#elif defined(REFLECTION_PASS)
+    ivec2 at=ivec2(st*vec2(textureSize(sceneImage,0)));
+    vec4 image=texelFetch(sceneImage,at,0);
+    color=vec4(0.);
+    if(image.a<0. && -p.z<max(60.,reflectionDistance*2.))
+        color=vec4(reflectedLight(p,n,image.rgb,-image.a)-image.rgb,-p.z);
+#else
     vec4 image=texture(sceneImage,st);
     vec3 surface=image.rgb;
 #ifdef SCREEN_REFLECTIONS
-    vec3 n=normalize(cross(dFdx(p),dFdy(p)));
-    if(image.a<0. && -p.z<max(60.,reflectionDistance*2.))surface=reflectedLight(p,n,surface,-image.a);
+    if(image.a<0. && -p.z<max(60.,reflectionDistance*2.)){
+#ifdef REDUCED_REFLECTIONS
+        surface+=upsample(reflectionImage,-p.z,vec3(0.));
+#else
+        surface=reflectedLight(p,n,surface,-image.a);
 #endif
-    float ao=aoStrength>0.?occlusion(p):1.;
-    if(texture(zBuffer,st).r<1.){
-        vec3 air=haze;
-        if(sunGlow>0.){
-            // Normalized forward lobe, with the same extinction as the background haze.
-            float mu=dot(mat3(toWorld)*normalize(p),sun);
-            float phase=1./(1.+8.*max(0.,1.-mu));
-            air+=sunlight*sunGlow*phase*phase;
-        }
-        surface=mix(air,surface*ao,exp(-length(p)*hazeDensity));
     }
-    if(shafts==0.){
+#endif
+    if(z<1.){
+        if(aoStrength>0.){
+#ifdef REDUCED_AO
+            surface*=upsample(aoImage,-p.z,vec3(1.)).r;
+#else
+            surface*=occlusion(p,n);
+#endif
+        }
+        surface=distanceHaze(surface,p);
+    }
+#ifdef NO_VOLUME
+    color=vec4(surface,-p.z);
+#else
+    if(shafts==0.||fogDensity<=0.){
         color=vec4(surface,-p.z);
         return;
     }
@@ -132,5 +170,7 @@ void main(){
     fog=norm>.00001?fog/norm:texture(fogImage,st).rgb;
     float path=fogInterval(toWorld[3].xyz,normalize(mat3(toWorld)*p),dist).y;
     color=vec4(surface*exp(-path*.018*shafts*fogDensity)+fog*shafts,-p.z);
+#endif
+#endif
 }
 `

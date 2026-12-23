@@ -80,6 +80,7 @@ export function createCopies(model, world) {
     },
     vertexShader: screen,
     fragmentShader: `
+      in vec2 st;
       uniform sampler2D image, depth, sceneDepth;
       uniform bool hdr;
       uniform float opacity;
@@ -87,7 +88,7 @@ export function createCopies(model, world) {
       void main(){
         ivec2 pixel=ivec2(gl_FragCoord.xy);
         float z=texelFetch(depth,pixel,0).r;
-        if(z>=1. || (hdr && z>texelFetch(sceneDepth,pixel,0).r)) discard;
+        if(z>=1. || (hdr && z>texture(sceneDepth,st).r)) discard;
         // Basic mode still has opaque depth on the canvas.
         gl_FragDepth=z;
         color=linearToOutputTexel(vec4(texelFetch(image,pixel,0).rgb,opacity));

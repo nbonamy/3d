@@ -41,7 +41,11 @@ try {
         },
         aperture: 0,
         lighting: { sunlight: [4, 4, 4], ambient: 0.1, sun: [0.1, 1, 0.57], shadowRadius: 3 },
-        rendering: { shadow: { size: 512 }, temporal: false, volumetrics: false, occlusion: { strength: 0 } },
+        textures: { cutout: document.createElement('canvas').toDataURL() },
+        rendering: {
+          materials: { types: { cutout: 19 } },
+          shadow: { size: 512 }, temporal: false, volumetrics: false, occlusion: { strength: 0 },
+        },
       }
       other.root.position.x = -1.25
       const scene = await engine.load(world)
@@ -145,6 +149,8 @@ try {
         }
       }
       engine.dispose()
+      await Promise.resolve()
+      results.at(-1).releaseError = gl.getError()
     }
     return results
   })
@@ -157,6 +163,7 @@ try {
     const { initial, moved, vacated, blue, shadow, light, next, error } = row
     const info = JSON.stringify(row)
     assert.equal(error, 0, info)
+    assert.equal(row.releaseError, 0, 'Releasing restored replay and material data')
     for (const p of [initial, moved]) assert.ok(p[0] > p[1] + 60 && p[0] > p[2] + 60, info)
     assert.ok(blue[2] > blue[0] + 60 && vacated[0] < vacated[1] + 40, info)
     if (row.mode === 'hdr') assert.ok(light[1] > Math.max(shadow[1], next[1]) + 55, info)
