@@ -1,4 +1,3 @@
-import { resolutionController } from './render/resolution.js'
 import { batches } from './render/batches.js'
 import { shadowState } from './render/shadows.js'
 import { bindDetail } from './render/detail.js'
@@ -44,9 +43,7 @@ function matrix(camera, result = new T.Matrix4()) {
 export function prepareScene(renderer, world, stone, bronze, atlas, data, volumeNoise, layers) {
   const { probes, atlasSize, lighting, environment, water, rendering: options = {} } = world
   const { sun, sunlight, core = world.focus, lamps = [], shadowRadius, shadowCenter } = lighting
-  const { shadow: shadows = {}, weather, renderScale = 1 } = options
-  const resolution = resolutionController(options.adaptiveResolution, renderScale)
-  const doc = renderer.domElement.ownerDocument
+  const { shadow: shadows = {}, weather } = options
   const shadowsEnabled = shadows !== false
   const environmentReflections = options.environmentReflections !== false
   const dust = weather?.particles ?? world.dust ?? { min: [0, 0, 0], size: [1, 1, 1], count: 0 }
@@ -321,21 +318,14 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   const drops = options.lens && createLensDrops(options.lens, grade.uniforms)
   const clearColor = new T.Color()
   if (drops) quad.add(drops.mesh)
-  let outputWidth = 1, outputHeight = 1, activeScale = renderScale
-  function resize(width, height, ratio = 1) {
-    outputWidth = Math.floor(width * ratio)
-    outputHeight = Math.floor(height * ratio)
-    renderer.setSize(outputWidth, outputHeight, false)
-    camera.aspect = width / height
+  function resize(width, height, aspect) {
+    renderer.setSize(width, height, false)
+    camera.aspect = aspect
     camera.updateProjectionMatrix()
-    drops?.resize(outputWidth, outputHeight)
-    resolution?.reset()
-    resizeTargets(renderScale)
+    drops?.resize(width, height)
+    reset()
   }
-  function resizeTargets(scale) {
-    activeScale = scale
-    const w = Math.max(1, Math.floor(outputWidth * scale)),
-      h = Math.max(1, Math.floor(outputHeight * scale))
+  function resizeTargets(w, h) {
     uniforms.sizeScale.value = h / 940
     main.setSize(w, h)
     history?.setSize(w, h)
@@ -423,12 +413,6 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     return value
   }
   function render(time, still = false, copies) {
-    if (resolution) {
-      // Preserve the requested resolution for stills and photo accumulation.
-      if (still) resolution.reset()
-      const scale = still ? renderScale : resolution.sample(doc?.timeline?.currentTime ?? performance.now(), doc?.hidden)
-      if (scale !== activeScale) resizeTargets(scale)
-    }
     if (sky.update()) {
       bakedEnvironment = undefined
       reset()
@@ -589,6 +573,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     focus,
     uniforms,
     resize,
+    resizeTargets,
     render,
     renderer,
     reset,

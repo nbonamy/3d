@@ -2,12 +2,15 @@ import * as T from 'three'
 import { prepareScene } from './renderer.js'
 import { createCopies } from './render/copies.js'
 import { basicScene } from './render/basic.js'
+import { createDisplay } from './render/display.js'
+import { resolutionPreference } from './render/resolution.js'
 import { trackFPS } from './fps.js'
 import { cloudVolume } from './sky.js'
 import { assetURL, readBuffer, resolveAssets } from './assets.js'
 import { lightLayers } from './layers.js'
 import { sceneOptions, ambientSample } from './world.js'
 
+export { resolutionPreference }
 export { createBuilder } from './geometry.js'
 export { createModelBuilder } from './model.js'
 export { createRig } from './rig.js'
@@ -77,9 +80,21 @@ function validateMode(mode) {
 
 export function createEngine(
   canvas,
-  { assetBase = './', textures = {}, embedded = {}, rendererOptions = {}, mode = 'auto' } = {},
+  { assetBase = './', textures = {}, embedded = {}, rendererOptions = {}, mode = 'auto', resolutionKey } = {},
 ) {
   validateMode(mode)
+  const preference = resolutionPreference(canvas.ownerDocument?.defaultView, resolutionKey)
+  function setResolution(value) {
+    if (value === preference.mode) return
+    preference.set(value)
+    active?.display.reset()
+  }
+  function getResolution() {
+    const { mode } = preference
+    return active?.display.info() ?? {
+      mode, scale: mode === 'auto' ? 1 : mode, width: 0, height: 0, outputWidth: 0, outputHeight: 0,
+    }
+  }
   function createRenderer() {
     const renderer = new T.WebGLRenderer({
       canvas,
@@ -172,6 +187,7 @@ export function createEngine(
     if (disposed) throw Error('Engine disposed')
     validateMode(requestedMode)
     const world = sceneOptions(description)
+    const display = createDisplay(canvas, preference, world.rendering)
     const serial = ++generation
     const url = (path) =>
       Object.hasOwn(embedded, path) ? embedded[path] : assetURL(path, world.assetBase ?? assetBase)
@@ -242,14 +258,17 @@ export function createEngine(
       copies.set(items, options)
     }
     function disposeView() {
+      display.dispose()
       copies?.dispose()
       scene.dispose()
       releaseMaps()
     }
-    const view = { setTranslucentCopies }
+    const view = { setTranslucentCopies, renderCapture: (time) => render(time, true, false, true) }
     let cacheEnabled = false
     function bindScene() {
-      Object.assign(view, scene, { render, dispose: disposeView })
+      display.bind(scene)
+      const { resizeTargets, ...api } = scene
+      Object.assign(view, api, { render, resize: display.resize, dispose: disposeView })
       if (scene.setStaticCache) {
         // Keep the requested mode across a context restore, never the old GPU images.
         scene.setStaticCache(cacheEnabled)
@@ -279,7 +298,7 @@ export function createEngine(
       scene = basicScene(renderer, world, scene)
       bindScene()
     }
-    function render(time, still) {
+    function render(time, still, playing = true, capture = false) {
       lastTime = time
       const gl = renderer.getContext()
       if (gl.isContextLost()) return
@@ -287,7 +306,9 @@ export function createEngine(
       // Retry HDR in basic mode, then drop only the failing extension.
       for (;;) {
         try {
+          display.before(still, playing, capture)
           scene.render(time, still, copies)
+          display.after()
           fps?.frame(renderer)
           return
         } catch (error) {
@@ -304,6 +325,7 @@ export function createEngine(
     }
     active?.dispose()
     active = {
+      display,
       simplify,
       dispose: disposeView,
       redraw: () => render(lastTime),
@@ -320,5 +342,5 @@ export function createEngine(
     volume?.dispose()
     disposeRenderer()
   }
-  return { load, dispose, supportsLoadMode: true, supportsSurfaceAlpha: true }
+  return { load, dispose, setResolution, getResolution, supportsLoadMode: true, supportsSurfaceAlpha: true }
 }

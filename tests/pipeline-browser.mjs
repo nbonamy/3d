@@ -11,9 +11,13 @@ try {
   )
   await page.goto(server.resolvedUrls.local[0] + 'fixture.html')
   const result = await page.evaluate(async () => {
-    const { createEngine, createModelBuilder } = await import('/engine/index.js')
+    const { createEngine, createModelBuilder, resolutionPreference } = await import('/engine/index.js')
     const canvas = document.querySelector('canvas')
-    const engine = createEngine(canvas)
+    const resolutionKey = 'test.resolution'
+    resolutionPreference(window, resolutionKey).set(1)
+    const engine = createEngine(canvas, { resolutionKey })
+    if (engine.getResolution().mode !== 1) throw Error('Missing pre-load resolution')
+    engine.setResolution('auto')
     const item = { x: 0, z: 0 }
     const world = {
       build() {
@@ -155,6 +159,51 @@ try {
     reports.photo = size()
     if (gl.getError() || adaptive.mode !== 'hdr') throw Error('Adaptive rendering failed')
     delete document.timeline.currentTime
+    // Test actual render targets, independently of the size reported by the API.
+    let dpr = 2
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => dpr })
+    for (const mode of ['auto', 'basic']) {
+      const current = await engine.load(world, { mode })
+      engine.setResolution('auto')
+      current.resize(320, 200)
+      current.camera.position.set(1, 1, 3)
+      current.camera.lookAt(0, 0, 0)
+      const sizes = []
+      for (const scale of ['auto', 0.7, 0.5, 1, 'auto']) {
+        engine.setResolution(scale)
+        draws = []
+        current.render(0, false, false)
+        const info = engine.getResolution()
+        const { width, height } = info
+        if (!draws.some(([w, h, tris]) => w === width && h === height && tris === 24))
+          throw Error('Incorrect geometry target ' + JSON.stringify({ mode, info, draws }))
+        if (gl.getError() || canvas.width !== 640 || canvas.height !== 400) throw Error('Display changed')
+        sizes.push(info)
+      }
+      dpr = 1
+      current.render(1)
+      sizes.push(engine.getResolution())
+      current.resize(320, 200, 1.5)
+      current.render(2)
+      sizes.push(engine.getResolution())
+      engine.setResolution(0.5)
+      for (const capture of [false, true, true, false]) {
+        draws = []
+        if (capture) current.renderCapture(3)
+        else current.render(3, true)
+        const { mode: saved, width, height } = engine.getResolution()
+        if (saved !== 0.5 || localStorage.getItem(resolutionKey) !== '0.5') throw Error('Capture changed the lock')
+        const w = capture ? 480 : 240, h = capture ? 300 : 150
+        if (width !== w || height !== h || !draws.some(([x, y, tris]) => x === w && y === h && tris === 24))
+          throw Error('Wrong photo resolution ' + JSON.stringify({ width, height, capture, mode }))
+      }
+      current.renderCapture(4)
+      current.render(5)
+      if (engine.getResolution().width !== 240) throw Error('Did not return to gameplay resolution')
+      dpr = 2
+      reports[current.mode] = sizes
+    }
+    delete window.devicePixelRatio
     engine.dispose()
     return reports
   })
@@ -178,9 +227,18 @@ try {
   assert.equal(result.steady.shadow, 0)
   for (const step of [result.hands, result.palette]) assert.equal(step.casterTriangles, 24)
   assert.equal(result.stream.casterTriangles, 12)
-  assert.deepEqual(result.slow, [100, 80, 80])
-  assert.deepEqual(result.recovered, [100, 80, 85])
+  assert.deepEqual(result.slow, [100, 80, 100], 'slow timestamps alone are not GPU pressure')
+  assert.deepEqual(result.recovered, [100, 80, 100])
   assert.deepEqual(result.photo, [100, 80, 100])
+  for (const pipeline of ['hdr', 'basic']) {
+    const expected = ['auto', 0.7, 0.5, 1, 'auto', 'auto', 'auto'].map((mode, i) => {
+      const outputWidth = i < 5 ? 640 : i === 5 ? 320 : 480
+      const outputHeight = (outputWidth * 5) / 8
+      const scale = mode === 'auto' ? 1 : mode
+      return { mode, scale, width: outputWidth * scale, height: outputHeight * scale, outputWidth, outputHeight }
+    })
+    assert.deepEqual(result[pipeline], expected)
+  }
   assert.deepEqual(errors, [])
   console.log('✓ inactive passes, shadow invalidation, temporal switching and internal resolution')
 } finally {

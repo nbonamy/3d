@@ -52,14 +52,16 @@ export function staticCache(renderer, scene, camera, model, mesh, sky, options) 
     new T.PlaneGeometry(2, 2),
     new T.ShaderMaterial({
       glslVersion: T.GLSL3,
-      uniforms: { image, depth },
+      uniforms: { image, depth, linearTarget: { value: false } },
       vertexShader: screen,
       fragmentShader: `
         uniform sampler2D image,depth;
+        uniform bool linearTarget;
         out vec4 color;
         void main(){
           ivec2 pixel=ivec2(gl_FragCoord.xy);
           color=vec4(texelFetch(image,pixel,0).rgb,1.);
+          if(linearTarget) color=sRGBTransferEOTF(color);
           gl_FragDepth=texelFetch(depth,pixel,0).r;
         }`,
     }),
@@ -100,7 +102,9 @@ export function staticCache(renderer, scene, camera, model, mesh, sky, options) 
     attributeCount
   function update() {
     if (!live.visible) return
-    renderer.getDrawingBufferSize(size)
+    const previous = renderer.getRenderTarget()
+    if (previous) size.set(previous.width, previous.height)
+    else renderer.getDrawingBufferSize(size)
     camera.updateWorldMatrix(true, false)
     const { drawRange, attributes, index } = geometry
     // Each moved span increments either the two vertex buffers or the palette.
@@ -134,10 +138,12 @@ export function staticCache(renderer, scene, camera, model, mesh, sky, options) 
       return
 
     valid = false
+    // The cache already contains display values. Only the scaled sRGB
+    // framebuffer needs linear input. Direct canvas copies stay inexpensive.
+    copy.material.uniforms.linearTarget.value = !!previous
     target.setSize(size.x, size.y)
     fixed.geometry.setIndex(index)
     moving.geometry.setIndex(index)
-    const previous = renderer.getRenderTarget()
     material.uniforms.capturingStatic.value = true
     capture.value = true
     try {

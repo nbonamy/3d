@@ -92,6 +92,18 @@ try {
         }
         if (diff > 3) changed++
       }
+      engine.setResolution(0.5)
+      render('scaledCapture')
+      render('scaledReuse')
+      const smaller = pixels()
+      for (const [x, y] of [[160, 120], [191, 120], [160, 161], [100, 120]]) {
+        const fixed = pixel(reference, x, y)
+        const resized = pixel(smaller, x, y)
+        if (resized.some((v, i) => Math.abs(v - fixed[i]) > 2))
+          throw Error('Scaled cache mismatch ' + JSON.stringify({ x, y, fixed, resized }))
+      }
+      engine.setResolution('auto')
+      render('fullCapture')
       const move = (item, x) => model.updateTransform(item, new T.Matrix4().makeTranslation(x, 0, 0))
       move(moving, 0.65)
       line.value = -0.35
@@ -144,6 +156,8 @@ try {
       if (extension) {
         const event = (name) =>
           new Promise((resolve) => canvas.addEventListener(name, resolve, { once: true }))
+        engine.setResolution(0.7)
+        render('beforeLoss')
         const lost = event('webglcontextlost')
         extension.loseContext()
         await lost
@@ -153,6 +167,7 @@ try {
         await restored
         await new Promise(requestAnimationFrame)
         render('restored')
+        if (engine.getResolution().width !== 168 || canvas.width !== 240) throw Error('Resolution was lost')
       }
       await engine.load({ build: world.build })
       const textures = renderer.info.memory.textures
@@ -180,6 +195,9 @@ try {
     const { passes, changed, blocked, foreground, mark, cleared, moved, hidden, above, open, dim } = result
     assert.equal(passes.full, 36)
     assert.equal(passes.disabled, 36)
+    assert.equal(passes.scaledCapture, 44)
+    assert.equal(passes.scaledReuse, 20)
+    assert.equal(passes.fullCapture, 42)
     for (const key of [
       'capture',
       'obstacle',
@@ -195,7 +213,7 @@ try {
       assert.equal(passes[key], 42, key)
     for (const key of ['reuse', 'move', 'above', 'otherSurface', 'still', 'resized'])
       assert.equal(passes[key], 18, key)
-    if (result.recovery) assert.equal(passes.restored, 18, 'Cache was lost on context restoration')
+    if (result.recovery) assert.equal(passes.restored, 20, 'Cache was lost on context restoration')
     assert.equal(passes.hide, 14)
     // Resolving multisample depth selects one sample along mixed silhouettes.
     assert.ok(changed <= (result.samples ? 100 : 0), 'Unexpected cached pixel differences: ' + changed)

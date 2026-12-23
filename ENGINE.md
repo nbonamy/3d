@@ -71,11 +71,41 @@ Put optional passes and surface choices in `world.rendering`. The engine compose
 
 Bounds use axis ranges such as `{ x: [-2, 2], z: [0, null] }`. The lower endpoint is inclusive, the upper endpoint exclusive. Null endpoints and missing axes are unbounded. Regions use the first matching entry. Circuit and room IDs start at zero.
 
+### Resolution
+
+Give `scene.resize` the canvas size in CSS pixels. The engine follows display density, applies a pixel budget and keeps that output size as the 3D resolution changes. Size the canvas with CSS. Put text and controls in a DOM overlay or a separate full-resolution canvas so they stay sharp. The camera, input coordinates and lighting settings stay the same in both HDR and basic mode.
+
+```js
+const engine = createEngine(canvas, { resolutionKey: 'viewer.resolution' })
+const scene = await engine.load(world)
+const resize = () => scene.resize(canvas.clientWidth, canvas.clientHeight)
+resize()
+window.addEventListener('resize', resize)
+selector.value = String(engine.getResolution().mode)
+selector.onchange = () => engine.setResolution(selector.value === 'auto' ? 'auto' : Number(selector.value))
+```
+
+Use `'auto'` (default) or a fixed fraction of output width and height in `(0, 1]`. For example, `1` locks full resolution, `0.85` renders about 72% of the pixels, `0.7` renders 49% and `0.5` renders 25%. A change takes effect on the next draw. Request a redraw for an idle view. The optional `resolutionKey` remembers the choice per application in local storage. Without storage the choice lasts for the engine session.
+
+`engine.getResolution()` returns `mode`, the current `scale`, the 3D target `width` and `height`, and the canvas `outputWidth` and `outputHeight`. Dimensions are zero until the first resize.
+
+For a menu that opens before WebGL starts, import `resolutionPreference` from `@nbonamy/3d`. Use `const pref = resolutionPreference(window, key)`, `pref.mode` and `pref.set(value)`. Supply the same key as `resolutionKey` and apply `engine.setResolution(pref.mode)` at startup so an unsaved choice also works when storage is disabled.
+
+| Third argument to `scene.resize` | Maximum density | Maximum pixels |
+| --- | ---: | ---: |
+| `'high'` (default) | 2× | 2,350,000 |
+| `'medium'` | 1.25× | 2,000,000 |
+| `'low'` | 1× | 640,000 |
+
+For a custom budget, pass both limits, as in `scene.resize(w, h, { maxDpr: 1.8, maxPixels: 780000 })`. The engine still follows the display and handles scaling.
+
+Auto starts at the output size. After sustained slow frames, it checks GPU completion asynchronously. A reduction requires repeated late GPU work. Auto reverses a reduction if frame rate fails to improve and gradually restores detail during stable play. Use `scene.render(seconds, false, false)` for menu, paused or intermittent frames to suspend sampling. Stills (`scene.render(seconds, true)`) restore the Auto ceiling and respect a manual lock.
+
+For a full-detail export, call `scene.renderCapture(seconds)` for each still sample. It uses the full output size, even with a manual lock. The next ordinary draw resumes the selected policy. If you resized for export, restore the viewport with `scene.resize` as well.
+
+Set `rendering.renderScale` for a lower Auto ceiling or `rendering.adaptiveResolution: { targetFPS: 60, minScale: 0.65 }` to tune the defaults. Set `adaptiveResolution: false` for fixed workloads. Passing a numeric pixel ratio to `scene.resize` sets output density explicitly and keeps automatic adjustment off unless the world opts in with `adaptiveResolution`.
+
 ### Tune performance
-
-Start at full resolution. If the GPU misses the frame budget, try `rendering.renderScale: 0.8`. HDR then draws 64% as many pixels internally and upscales during the final color pass. The canvas, camera aspect and application UI keep their original size.
-
-For variable workloads, set `rendering.adaptiveResolution: true` or supply `{ targetFPS: 60, minScale: 0.65 }`. Sustained slow frames lower the internal scale. Stable play brings it back up gradually. The ceiling is `renderScale` (default 1). Resizing and rendering a still restore the ceiling. Leave this off for intentionally capped or on-demand rendering and when the application already manages resolution.
 
 | Optional setting in `rendering` | Effect |
 | --- | --- |
@@ -443,14 +473,14 @@ import { textures } from './src/textures.js'
 const engine = createEngine(document.querySelector('canvas'), { assetBase: '../', textures })
 const world = findScene('heliostat')
 const scene = await engine.load(world)
-scene.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 2))
+scene.resize(innerWidth, innerHeight)
 world.views.setView(scene.camera, world.views.presets[0])
 for (let i = 0; i < 16; i++) scene.render(5, true)
 ```
 
 - For animation, call `scene.render(seconds)` once per frame. For a still, hold time and camera fixed and pass `true` to accumulate samples.
 - For a stable overhead or precision view, call `scene.setTemporal(false)` before rendering. It immediately removes projection jitter and disables temporal filtering. Call `scene.setTemporal(true)` to resume. Each change resets history. Repeating the same setting preserves history. HDR starts with `rendering.temporal` (default `true`). Basic mode accepts either setting and always renders without jitter.
-- Call `scene.resize(width, height, pixelRatio)` on resize and reapply the view for portrait framing. Call `scene.reset()` after a camera cut to clear the previous image history.
+- Call [`scene.resize(width, height)`](#resolution) on resize and reapply the view for portrait framing. Call `scene.reset()` after a camera cut to clear the previous image history.
 - Reuse the engine and canvas across scenes. `await engine.load(nextWorld)` replaces the current scene when assets are ready. A superseded request returns `null`. Call `engine.dispose()` when closing the viewer.
 
 ## Add a scene

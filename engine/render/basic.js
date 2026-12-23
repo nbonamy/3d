@@ -8,14 +8,18 @@ import {
   BackSide,
   BoxGeometry,
   Color,
+  DepthTexture,
   Matrix4,
   DoubleSide,
   GLSL3,
   Mesh,
+  PlaneGeometry,
   Scene,
   ShaderMaterial,
+  SRGBColorSpace,
   Vector2,
   Vector3,
+  WebGLRenderTarget,
 } from 'three'
 import { createContactMap } from '../contacts.js'
 import { sceneCamera } from '../world.js'
@@ -26,8 +30,41 @@ import { bump } from '../shaders/mesh.glsl.js'
 import textile from '../shaders/textile.glsl.js'
 import vertex from '../shaders/stone.vert.js'
 import fragment, { inputs } from '../shaders/basic.frag.js'
+import screen from '../shaders/screen.vert.js'
 
-// Draw straight to the canvas. Keep the model (including movable ranges),
+// Basic draws directly at 100%. Only a smaller scene needs a separate
+// framebuffer. Keep the same MSAA coverage and expose its depth to copies.
+function scaledOutput(renderer) {
+  const target = new WebGLRenderTarget(1, 1, {
+    colorSpace: SRGBColorSpace,
+    samples: Math.min(renderer.capabilities.samples, renderer.capabilities.maxSamples),
+    depthTexture: new DepthTexture(1, 1),
+  })
+  const quad = new Mesh(
+    new PlaneGeometry(2, 2),
+    new ShaderMaterial({
+      glslVersion: GLSL3,
+      uniforms: { image: { value: target.texture } },
+      depthTest: false,
+      depthWrite: false,
+      vertexShader: screen,
+      fragmentShader: `
+        in vec2 st;
+        uniform sampler2D image;
+        out vec4 color;
+        void main(){color=linearToOutputTexel(texture(image,st));}`,
+    }),
+  )
+  quad.frustumCulled = false
+  function dispose() {
+    target.dispose()
+    quad.geometry.dispose()
+    quad.material.dispose()
+  }
+  return { target, quad, dispose }
+}
+
+// Keep the model (including movable ranges),
 // section transforms and camera so switching modes doesn't restart a visit.
 export function basicScene(renderer, world, previous) {
   const { rendering = {}, lighting } = world
@@ -144,6 +181,7 @@ export function basicScene(renderer, world, previous) {
   const cache = cacheOptions
     ? staticCache(renderer, scene, camera, model, mesh, sky, cacheOptions)
     : null
+  let scaled
   function reset() {
     cache?.reset()
   }
@@ -173,17 +211,33 @@ export function basicScene(renderer, world, previous) {
       if (level !== uniforms.floorIndex.value) reset()
       uniforms.floorIndex.value = level
     },
-    resize(width, height, ratio = 1) {
+    resize(width, height, aspect) {
       reset()
-      renderer.setSize(Math.floor(width * ratio), Math.floor(height * ratio), false)
-      camera.aspect = width / height
+      renderer.setSize(width, height, false)
+      camera.aspect = aspect
       camera.updateProjectionMatrix()
+    },
+    resizeTargets(w, h) {
+      reset()
+      if (w === renderer.domElement.width && h === renderer.domElement.height) {
+        scaled?.dispose()
+        scaled = undefined
+      } else {
+        scaled ??= scaledOutput(renderer)
+        scaled.target.setSize(w, h)
+      }
     },
     render(time, still, copies) {
       uniforms.time.value = time
-      cache?.update()
-      geometryPasses.render(renderer, camera)
-      copies?.render(renderer, camera)
+      if (scaled) renderer.setRenderTarget(scaled.target)
+      try {
+        cache?.update()
+        geometryPasses.render(renderer, camera)
+      } finally {
+        if (scaled) renderer.setRenderTarget(null)
+      }
+      if (scaled) renderer.render(scaled.quad, camera)
+      copies?.render(renderer, camera, scaled?.target.depthTexture)
     },
     setShadowCenter() {},
     setTemporal() {},
@@ -195,6 +249,7 @@ export function basicScene(renderer, world, previous) {
     },
     dispose() {
       geometryPasses.dispose()
+      scaled?.dispose()
       cache?.dispose()
       sky?.geometry.dispose()
       sky?.material.dispose()

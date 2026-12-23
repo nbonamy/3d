@@ -68,6 +68,11 @@ try {
       const item = { item: panel, matrix: matrix.identity() }
       scene.setTranslucentCopies([item], { opacity: 1 })
       const solid = draw()
+      engine.setResolution(0.5)
+      const reduced = draw()
+      scene.setTranslucentCopies([])
+      const reducedBase = draw()
+      engine.setResolution('auto')
       scene.setTranslucentCopies([item, { item: decal, matrix }], { opacity: 1 })
       const pattern = draw()
       scene.setTranslucentCopies([item], { opacity: 0.5 })
@@ -94,6 +99,8 @@ try {
         mode: scene.mode,
         before,
         solid,
+        reduced,
+        reducedBase,
         pattern,
         half,
         layered,
@@ -116,6 +123,7 @@ try {
     assert.deepEqual(half, layered)
     assert.deepEqual(solid[1], before[1])
     assert.deepEqual(solid[3], before[3])
+    assert.deepEqual(result.reduced, [solid[0], result.reducedBase[1], solid[2], result.reducedBase[3]])
     assert.ok(solid[0][0] > solid[0][2] + 100 && solid[2][2] > solid[2][0] + 100)
     assert.deepEqual(pattern[2], solid[2])
     assert.ok(pattern[0][1] > pattern[0][0] + 100)
