@@ -231,7 +231,7 @@ Each patch is an application-owned Three.js `BufferGeometry` with world-space `p
 
 ### Skeletal animation
 
-Use `createModelBuilder().skinned(mesh, material)` for a bound Three.js `SkinnedMesh`. It joins the world's merged geometry and shares the normal material, shadow and reflection passes. Both HDR and basic mode deform positions and normals on the GPU.
+Use `createModelBuilder().skinned(mesh, material)` for a bound Three.js `SkinnedMesh`. It joins the world's merged geometry and shares the normal material, shadow and reflection passes. Both HDR and basic mode deform positions and normals on the GPU. The [Stride example](motion/) uses one rig across its body and clothing.
 
 Load a glTF asset with its own clips and supply an engine material for each mesh. The example uses a neutral matte finish. Run the frame function once per simulation tick.
 

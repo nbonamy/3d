@@ -30,3 +30,30 @@ page = page.replace(/<script type="module"[^>]+src="\.\.\/(assets\/[^"]+)"><\/sc
 if (page.includes('"../assets/')) throw Error('Unpacked asset')
 const license = readFileSync('node_modules/three/LICENSE', 'utf8')
 writeFileSync('Heliostat.html', page + '\n<!-- Three.js\n' + license + '-->\n')
+
+// Keep the athlete, typeface and code in a separate portable viewer.
+function motionAsset(file, type) {
+  const bytes = readFileSync('dist/motion/assets/' + file)
+  return 'data:' + type + ';base64,' + bytes.toString('base64')
+}
+const stride = read('motion/index.html')
+  .replace(/<link rel="stylesheet"[^>]+href="\.\/(assets\/[^"]+)">/, (_, file) => {
+    const css = read('motion/' + file).replace(
+      /url\(\.\/([\w-]+\.(woff2?))\)/g,
+      (_, name, ext) => 'url(' + motionAsset(name, 'font/' + ext) + ')',
+    )
+    return '<style>' + css + '</style>'
+  })
+  .replace(/<script type="module"[^>]+src="\.\/(assets\/[^"]+)"><\/script>/, (_, file) => {
+    const js = read('motion/' + file).replace(/athlete-[\w-]+\.glb/g, (name) =>
+      motionAsset(name, 'model/gltf-binary'),
+    )
+    return '<script type="module">' + js.replaceAll('</script', '<\\/script') + '</script>'
+  })
+if (
+  stride.includes('"./assets/') ||
+  !stride.includes('data:model/gltf-binary;') ||
+  !stride.includes('data:font/')
+)
+  throw Error('Unpacked Stride asset')
+writeFileSync('Stride.html', stride + '\n<!--\n' + read('licenses.txt') + '-->\n')

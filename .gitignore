@@ -3,4 +3,5 @@ dist/
 .bake/
 renders/
 Heliostat.html
+Stride.html
 .DS_Store
