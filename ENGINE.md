@@ -73,37 +73,41 @@ Bounds use axis ranges such as `{ x: [-2, 2], z: [0, null] }`. The lower endpoin
 
 ### Resolution
 
-Give `scene.resize` the canvas size in CSS pixels. The engine follows display density, applies a pixel budget and keeps that output size as the 3D resolution changes. Size the canvas with CSS. Put text and controls in a DOM overlay or a separate full-resolution canvas so they stay sharp. The camera, input coordinates and lighting settings stay the same in both HDR and basic mode.
+Pass the viewport size in CSS pixels to `scene.resize`. Size the canvas with CSS and keep text and controls in a DOM overlay or separate full-resolution canvas. The camera, HUD and pointer coordinates then stay aligned as resolution changes.
 
 ```js
-const engine = createEngine(canvas, { resolutionKey: 'viewer.resolution' })
+const options = { resolutionBasis: 'viewport', resolutionKey: 'viewer.resolution' }
+const engine = createEngine(canvas, options)
 const scene = await engine.load(world)
 const resize = () => scene.resize(canvas.clientWidth, canvas.clientHeight)
 resize()
 window.addEventListener('resize', resize)
+for (const value of engine.resolutionModes) {
+  selector.add(new Option(value === 'auto' ? 'Auto' : value * 100 + '%', value))
+}
 selector.value = String(engine.getResolution().mode)
 selector.onchange = () => engine.setResolution(selector.value === 'auto' ? 'auto' : Number(selector.value))
 ```
 
-Use `'auto'` (default) or a fixed fraction of output width and height in `(0, 1]`. For example, `1` locks full resolution, `0.85` renders about 72% of the pixels, `0.7` renders 49% and `0.5` renders 25%. A change takes effect on the next draw. Request a redraw for an idle view. The optional `resolutionKey` remembers the choice per application in local storage. Without storage the choice lasts for the engine session.
+With `resolutionBasis: 'viewport'`, Auto is the default. The fixed choices are 100%, 75%, 50% and 25% of each CSS dimension, rounded down to whole pixels. For example, 100% draws 1728 × 1117 for a 1728 × 1117 viewport at any display density and quality. Fixed sizes apply to both the canvas and the 3D targets in HDR and basic mode. They stay locked through slow frames. Limits on texture, renderbuffer and viewport size and an 8,388,608-pixel budget protect large allocations. Request a redraw for an idle view after changing the setting.
 
-`engine.getResolution()` returns `mode`, the current `scale`, the 3D target `width` and `height`, and the canvas `outputWidth` and `outputHeight`. Dimensions are zero until the first resize.
+**Supersampling.** Add `allowSupersampling: true` to offer 150% and 200%. A manual selection works even on a 1× display. On High, Auto compares the opening scene at 100% with the highest supported choice, trying 150% if 200% costs too many frames. It skips choices above the display density or allocation limits. Keep drawing on animation frames while `engine.getResolution().testing` is true. The engine times those draws, ignores warmup and saves only a completed result. Auto stays selected. Medium, Low and custom profiles keep their budgets.
 
-For a menu that opens before WebGL starts, import `resolutionPreference` from `@nbonamy/3d`. Use `const pref = resolutionPreference(window, key)`, `pref.mode` and `pref.set(value)`. Supply the same key as `resolutionKey` and apply `engine.setResolution(pref.mode)` at startup so an unsaved choice also works when storage is disabled.
+**Saved settings.** The optional `resolutionKey` remembers the choice per application. High Auto saves its measured ceiling separately under `<resolutionKey>.autoCeiling`. With storage unavailable the settings last for the engine session. Viewport mode maps saved 85% and 70% choices to 75%. Preview a setting with `engine.setResolution(value, { persist: false })` and call `engine.setResolution(value)` to save it. A menu that opens before WebGL starts can import `resolutionPreference` from `@nbonamy/3d` and use `resolutionPreference(window, options.resolutionKey, options)` for the same `modes`, `mode` and `set(value)`.
 
-| Third argument to `scene.resize` | Maximum density | Maximum pixels |
-| --- | ---: | ---: |
-| `'high'` (default) | 2× | 2,350,000 |
-| `'medium'` | 1.25× | 2,000,000 |
-| `'low'` | 1× | 640,000 |
+`engine.getResolution()` reports the selected `mode`, 3D target `width` and `height`, canvas `outputWidth` and `outputHeight`, and the internal `scale` relative to the canvas. Dimensions are zero until the first resize. Viewport mode also reports `limited` for a clamped manual size, `saved` for an existing choice, `testing` for an active measurement and `autoCeiling` for its result (initially `null`).
 
-For a custom budget, pass both limits, as in `scene.resize(w, h, { maxDpr: 1.8, maxPixels: 780000 })`. The engine still follows the display and handles scaling.
+| Auto profile in `scene.resize(w, h, profile)` | Maximum pixels before calibration |
+| --- | ---: |
+| `'high'` (default) | 2,350,000 |
+| `'medium'` | 2,000,000 |
+| `'low'` | 640,000 |
 
-Auto starts at the output size. After sustained slow frames, it checks GPU completion asynchronously. A reduction requires repeated late GPU work. Auto reverses a reduction if frame rate fails to improve and gradually restores detail during stable play. Use `scene.render(seconds, false, false)` for menu, paused or intermittent frames to suspend sampling. Stills (`scene.render(seconds, true)`) restore the Auto ceiling and respect a manual lock.
+Auto uses at most 100% of the viewport unless supersampling qualifies on High. For a custom budget, pass both limits, as in `scene.resize(w, h, { maxDpr: 1, maxPixels: 780000 })`. After sustained slow frames the engine checks GPU completion asynchronously. A reduction requires repeated late GPU work. Auto reverses a reduction if frame rate fails to improve and gradually restores detail during stable play. Use `scene.render(seconds, false, false)` on paused or intermittent frames to suspend adaptive scaling.
 
-For a full-detail export, call `scene.renderCapture(seconds)` for each still sample. It uses the full output size, even with a manual lock. The next ordinary draw resumes the selected policy. If you resized for export, restore the viewport with `scene.resize` as well.
+Set `rendering.renderScale` for a lower Auto ceiling or `rendering.adaptiveResolution: { targetFPS: 60, minScale: 0.65 }` to tune adaptation. Set `adaptiveResolution: false` for fixed workloads. Stills with `scene.render(seconds, true)` restore the Auto ceiling and respect a manual lock. For full-detail exports use `scene.resize(w, h, numericRatio)` followed by `scene.renderCapture(seconds)`. The numeric ratio explicitly sizes the output. Restore the viewport profile after export.
 
-Set `rendering.renderScale` for a lower Auto ceiling or `rendering.adaptiveResolution: { targetFPS: 60, minScale: 0.65 }` to tune the defaults. Set `adaptiveResolution: false` for fixed workloads. Passing a numeric pixel ratio to `scene.resize` sets output density explicitly and keeps automatic adjustment off unless the world opts in with `adaptiveResolution`.
+For applications that scale only the internal 3D targets, `resolutionBasis: 'output'` (the compatibility default) accepts any fraction in `(0, 1]` of the density-adjusted output. The High, Medium and Low output density limits are 2×, 1.25× and 1×. The canvas size remains fixed when changing the fraction. `renderCapture` draws at full output size for that sample. The next ordinary draw resumes the selected fraction.
 
 ### Tune performance
 

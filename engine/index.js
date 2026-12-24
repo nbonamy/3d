@@ -78,22 +78,22 @@ function validateMode(mode) {
   if (mode !== 'auto' && mode !== 'basic') throw RangeError('Expected auto or basic rendering')
 }
 
-export function createEngine(
-  canvas,
-  { assetBase = './', textures = {}, embedded = {}, rendererOptions = {}, mode = 'auto', resolutionKey } = {},
-) {
+export function createEngine(canvas, options = {}) {
+  const { assetBase = './', textures = {}, embedded = {}, rendererOptions = {}, mode = 'auto', resolutionKey } = options
   validateMode(mode)
-  const preference = resolutionPreference(canvas.ownerDocument?.defaultView, resolutionKey)
-  function setResolution(value) {
-    if (value === preference.mode) return
-    preference.set(value)
-    active?.display.reset()
+  const preference = resolutionPreference(canvas.ownerDocument?.defaultView, resolutionKey, options)
+  function setResolution(value, settings) {
+    const changed = value !== preference.mode
+    preference.set(value, settings)
+    if (changed) active?.display.reset()
   }
   function getResolution() {
     const { mode } = preference
-    return active?.display.info() ?? {
-      mode, scale: mode === 'auto' ? 1 : mode, width: 0, height: 0, outputWidth: 0, outputHeight: 0,
+    const info = active?.display.info() ?? {
+      mode, scale: mode === 'auto' || preference.viewport ? 1 : mode, width: 0, height: 0, outputWidth: 0, outputHeight: 0,
     }
+    if (!preference.viewport) return info
+    return { saved: preference.saved, autoCeiling: preference.autoCeiling, limited: false, testing: false, ...info }
   }
   function createRenderer() {
     const renderer = new T.WebGLRenderer({
@@ -342,5 +342,8 @@ export function createEngine(
     volume?.dispose()
     disposeRenderer()
   }
-  return { load, dispose, setResolution, getResolution, supportsLoadMode: true, supportsSurfaceAlpha: true }
+  return {
+    load, dispose, setResolution, getResolution, resolutionModes: preference.modes,
+    supportsViewportResolution: true, supportsLoadMode: true, supportsSurfaceAlpha: true,
+  }
 }

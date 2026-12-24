@@ -19,27 +19,129 @@ export function outputSize(width, height, dpr, profile = 'high', limit = Infinit
   return [Math.max(1, Math.floor(width * ratio)), Math.max(1, Math.floor(height * ratio))]
 }
 
-export function resolutionPreference(win, key) {
-  let mode = 'auto'
+const standard = Object.freeze(['auto', 1, 0.75, 0.5, 0.25])
+const extended = Object.freeze(['auto', 2, 1.5, ...standard.slice(1)])
+const relative = Object.freeze(['auto', 1, 0.85, 0.7, 0.5])
+const maxPixels = 8_388_608
+
+// A manual viewport setting is relative to CSS pixels. Only Auto follows
+// density and quality budgets. Numeric export ratios stay explicit.
+export function displaySize(w, h, dpr, profile, limit, preference, trial) {
+  const { viewport, mode, autoCeiling } = preference
+  if (viewport && typeof profile !== 'number') {
+    const manual = mode !== 'auto'
+    const ceiling = manual ? mode : trial ?? autoCeiling
+    if (manual || (profile === 'high' && ceiling)) {
+      const [width, height] = outputSize(w, h, manual ? mode : dpr, { maxDpr: ceiling, maxPixels }, limit)
+      const limited = manual && (width < Math.floor(w * mode) || height < Math.floor(h * mode))
+      return { width, height, limited }
+    }
+    dpr = Math.min(dpr, 1)
+  }
+  const [width, height] = outputSize(w, h, dpr, profile, limit)
+  return { width, height, limited: false }
+}
+
+export function resolutionPreference(win, key, {
+  allowSupersampling = false, resolutionBasis = allowSupersampling ? 'viewport' : 'output',
+} = {}) {
+  if (resolutionBasis !== 'output' && resolutionBasis !== 'viewport')
+    throw RangeError('Expected output or viewport resolution basis')
+  const viewport = resolutionBasis === 'viewport'
+  if (typeof allowSupersampling !== 'boolean' || (allowSupersampling && !viewport))
+    throw RangeError('allowSupersampling requires viewport resolution')
+  const modes = allowSupersampling ? extended : viewport ? standard : relative
+  const valid = value => viewport ? modes.includes(value) : Number.isFinite(value) && value > 0 && value <= 1
+  const validCeiling = value => allowSupersampling && modes.includes(value) && value >= 1
+  let mode = 'auto', saved = false, autoCeiling = null
+
+  function remember(name, value) {
+    if (!key) return
+    try {
+      win.localStorage.setItem(name, String(value))
+    } catch { /* The preference still applies for this engine's lifetime. */ }
+  }
+
   if (key) {
     try {
-      const value = Number(win.localStorage.getItem(key))
-      if (value > 0 && value <= 1) mode = value
+      const raw = win.localStorage.getItem(key)
+      const value = Number(raw)
+      if (viewport && (value === 0.85 || value === 0.7)) {
+        mode = 0.75
+        remember(key, mode)
+      } else if (valid(value)) mode = value
+      saved = raw === 'auto' || mode !== 'auto'
+      if (allowSupersampling) {
+        const ceiling = Number(win.localStorage.getItem(key + '.autoCeiling'))
+        if (validCeiling(ceiling)) autoCeiling = ceiling
+      }
     } catch { /* Storage is optional in private windows and embeds. */ }
   }
   return {
+    viewport, modes, allowSupersampling,
     get mode() { return mode },
-    set(value) {
-      if (value !== 'auto' && !(Number.isFinite(value) && value > 0 && value <= 1))
-        throw RangeError('Expected auto or a resolution scale in (0, 1]')
+    get saved() { return saved },
+    get autoCeiling() { return autoCeiling },
+    set(value, { persist = true } = {}) {
+      if (value !== 'auto' && !valid(value))
+        throw RangeError(viewport ? 'Expected a resolution of ' + modes.join(', ')
+          : 'Expected auto or a resolution scale in (0, 1]')
       mode = value
-      if (key) {
-        try {
-          win.localStorage.setItem(key, String(value))
-        } catch { /* The preference still applies for this engine's lifetime. */ }
+      if (persist) {
+        saved = true
+        remember(key, value)
       }
     },
+    setAutoCeiling(value) {
+      if (!validCeiling(value)) throw RangeError('Expected a viewport Auto ceiling of 1, 1.5 or 2')
+      autoCeiling = value
+      remember(key + '.autoCeiling', value)
+    },
   }
+}
+
+// Sample actual opening frames, with no second draw loop or GPU readback.
+// Compare against the 1x cadence so a CPU-bound scene or a 30 Hz display
+// can still use a denser image when it costs no additional frames.
+export function openingTrial(w, h, dpr, profile, limit, preference, budget = 1000 / 60) {
+  if (!preference.allowSupersampling || preference.mode !== 'auto' ||
+      preference.autoCeiling != null || profile !== 'high') return
+  const candidates = preference.modes.filter(n => n > 1 && n <= dpr &&
+    Math.max(w, h) * n <= limit && w * h * n * n <= maxPixels)
+  if (!candidates.length) return
+
+  const warmup = 3, baselineFrames = 6, testFrames = 8
+  let ceiling = 1, frames = 0, last, first, start, target
+  function sample(now) {
+    if (now === last) return
+    // Abandon an interrupted or extremely slow trial without saving it.
+    // Never leave an expensive candidate selected in a sparse render loop.
+    first ??= now
+    if (now < last || now - first > 1000) return null
+    last = now
+    // Discard the first few frames after compilation or a buffer resize.
+    if (++frames <= warmup) {
+      start = now
+      return
+    }
+    const elapsed = now - start
+    if (ceiling === 1) {
+      if (frames < warmup + baselineFrames) return
+      target = Math.max(budget, elapsed / baselineFrames)
+    } else {
+      // Allow a missed refresh. Reject a consistently slow tier early so
+      // there is still time to measure the next one after reallocating.
+      const count = frames - warmup
+      if (count < 4 || elapsed <= (count + 1) * target + 0.5) {
+        if (frames < warmup + testFrames) return
+        return ceiling
+      }
+      if (!candidates.length) return 1
+    }
+    ceiling = candidates.shift()
+    frames = 0
+  }
+  return { sample, get ceiling() { return ceiling }, get started() { return first !== undefined } }
 }
 
 // Frame cadence tells us when to check the GPU. Only lower the scale after

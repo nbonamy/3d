@@ -1,4 +1,4 @@
-import { outputSize, resolutionController } from './resolution.js'
+import { displaySize, openingTrial, resolutionController } from './resolution.js'
 
 // Leave a fence only during sustained slow play. Check it once, a frame
 // budget later, with a zero timeout. No readback or wait on the render path.
@@ -42,7 +42,8 @@ export function createDisplay(canvas, preference, { adaptiveResolution, renderSc
   const doc = canvas.ownerDocument
   const win = doc?.defaultView
   const controller = resolutionController(adaptiveResolution ?? true, renderScale)
-  let scene, viewport, probe, dpr, automatic, time, capturing
+  let scene, viewport, probe, dpr, automatic, time, capturing, trial, limit
+  let limited = false
   let scale = renderScale, width = 0, height = 0, outputWidth = 0, outputHeight = 0
 
   function apply(value) {
@@ -60,35 +61,72 @@ export function createDisplay(canvas, preference, { adaptiveResolution, renderSc
     probe?.cancel()
     controller?.reset()
     const { mode } = preference
-    scale = mode === 'auto' ? renderScale : mode
+    scale = mode === 'auto' ? renderScale : preference.viewport ? 1 : mode
     if (!viewport) return
     // An explicit numeric ratio can already be driven by another controller.
     automatic = controller && mode === 'auto' && (viewport.managed || !!adaptiveResolution)
     apply(scale)
   }
+  function sizeOutput(force = false) {
+    const { w, h, profile } = viewport
+    const size = displaySize(w, h, dpr, profile, limit, preference, trial?.ceiling)
+    limited = size.limited
+    if (force || size.width !== outputWidth || size.height !== outputHeight) {
+      outputWidth = size.width
+      outputHeight = size.height
+      width = height = 0
+      scene.resize(outputWidth, outputHeight, w / h)
+    }
+    reset()
+  }
+  function startTrial() {
+    const { w, h, profile } = viewport
+    trial = openingTrial(w, h, dpr, profile, limit, preference, controller?.frameBudget)
+  }
   function resize(w, h, profile = 'high') {
     w = Math.max(1, w)
     h = Math.max(1, h)
-    const density = win?.devicePixelRatio || 1
-    const [ow, oh] = outputSize(w, h, density, profile, scene.renderer.capabilities.maxTextureSize)
     viewport = { w, h, profile, managed: typeof profile !== 'number' }
-    dpr = density
-    outputWidth = ow
-    outputHeight = oh
-    width = height = 0
-    scene.resize(ow, oh, w / h)
-    reset()
+    dpr = win?.devicePixelRatio || 1
+    startTrial()
+    sizeOutput(true)
+  }
+  function preferenceChanged() {
+    if (preference.viewport && viewport) resize(viewport.w, viewport.h, viewport.profile)
+    else reset()
   }
   function bind(next) {
     probe?.cancel()
     scene = next
-    if (controller && win) probe = gpuProbe(scene.renderer.getContext(), win, controller.frameBudget)
+    limit = scene.renderer.capabilities.maxTextureSize
+    const gl = scene.renderer.getContext()
+    if (preference.viewport && !gl.isContextLost())
+      limit = Math.min(limit, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS))
+    if (controller && win) probe = gpuProbe(gl, win, controller.frameBudget)
     if (viewport) resize(viewport.w, viewport.h, viewport.profile)
     else reset()
   }
   function before(still, playing, capture) {
-    if (viewport?.managed && dpr !== (win?.devicePixelRatio || 1))
+    const followsDensity = viewport?.managed && (!preference.viewport || preference.mode === 'auto')
+    if (followsDensity && dpr !== (win?.devicePixelRatio || 1))
       resize(viewport.w, viewport.h, viewport.profile)
+    if (trial) {
+      if (still || capture || doc?.hidden) {
+        if (trial.started) {
+          startTrial()
+          sizeOutput()
+        }
+      } else {
+        const previous = trial.ceiling
+        const winner = trial.sample(doc?.timeline?.currentTime ?? performance.now())
+        if (winner !== undefined) {
+          if (winner !== null) preference.setAutoCeiling(winner)
+          trial = undefined
+        }
+        if (previous !== trial?.ceiling) sizeOutput()
+        return
+      }
+    }
     if (capture) {
       if (!capturing) {
         probe?.cancel()
@@ -109,10 +147,12 @@ export function createDisplay(canvas, preference, { adaptiveResolution, renderSc
     if (value !== scale) apply(value)
   }
   function after() {
-    if (automatic && !capturing && controller.measuring) probe?.submit(time)
+    if (automatic && !trial && !capturing && controller.measuring) probe?.submit(time)
   }
   function info() {
-    return { mode: preference.mode, scale, width, height, outputWidth, outputHeight }
+    const result = { mode: preference.mode, scale, width, height, outputWidth, outputHeight }
+    if (preference.viewport) Object.assign(result, { limited, testing: !!trial })
+    return result
   }
-  return { bind, resize, reset, before, after, info, dispose: () => probe?.cancel() }
+  return { bind, resize, reset: preferenceChanged, before, after, info, dispose: () => probe?.cancel() }
 }

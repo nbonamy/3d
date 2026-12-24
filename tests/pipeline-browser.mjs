@@ -203,8 +203,70 @@ try {
       dpr = 2
       reports[current.mode] = sizes
     }
-    delete window.devicePixelRatio
     engine.dispose()
+    // Viewport percentages must reach the actual geometry pass as well as
+    // the canvas, without moving the CSS layout or changing the saved mode.
+    canvas.style.cssText = 'width:320px;height:201px'
+    const options = { resolutionBasis: 'viewport', allowSupersampling: true, resolutionKey: 'fixture.viewport' }
+    const app = createEngine(canvas, options)
+    if (!app.supportsViewportResolution || app.getResolution().saved) throw Error('Expected first-use Auto')
+    if (app.resolutionModes.join() !== 'auto,2,1.5,1,0.75,0.5,0.25') throw Error('Missing resolution modes')
+    app.setResolution(1, { persist: false })
+    app.setResolution(1)
+    if (!app.getResolution().saved || localStorage.getItem(options.resolutionKey) !== '1')
+      throw Error('Could not commit an unchanged trial')
+    for (const mode of ['auto', 'basic']) {
+      const current = await app.load(world, { mode })
+      setup(current)
+      const expected = mode === 'auto' ? 'hdr' : 'basic'
+      for (const density of [1, 2]) {
+        dpr = density
+        current.resize(320, 201, density === 1 ? 'high' : 'low')
+        for (const factor of [2, 1.5, 1, 0.75, 0.5, 0.25]) {
+          app.setResolution(factor)
+          draws = []
+          current.render(3, false, false)
+          const w = 320 * factor, h = Math.floor(201 * factor)
+          const info = app.getResolution()
+          if (current.mode !== expected || gl.getError() || info.limited || info.testing ||
+              info.mode !== factor || info.width !== w || info.height !== h ||
+              canvas.width !== w || canvas.height !== h || canvas.clientWidth !== 320 || canvas.clientHeight !== 201 ||
+              !draws.some(([x, y, tris]) => x === w && y === h && tris === 24))
+            throw Error('Viewport mismatch ' + JSON.stringify({ expected, info, draws }))
+        }
+      }
+    }
+    const opening = await app.load(world)
+    setup(opening)
+    let ms = 0
+    Object.defineProperty(document.timeline, 'currentTime', { configurable: true, get: () => ms })
+    app.setResolution('auto')
+    for (let i = 0; i < 10; i++) opening.render((ms += 17) / 1000)
+    if (!app.getResolution().testing || canvas.width !== 640) throw Error('Expected the 2x trial')
+    app.setResolution(0.75)
+    opening.render(ms / 1000)
+    if (canvas.width !== 240 || app.getResolution().testing || localStorage.getItem(options.resolutionKey + '.autoCeiling'))
+      throw Error('Manual override did not cancel the trial')
+    app.setResolution('auto')
+    for (let i = 0; i < 50 && app.getResolution().testing; i++) {
+      ms += canvas.width > 480 ? 1000 / 30 : 1000 / 60
+      opening.render(ms / 1000, false, false)
+    }
+    const info = app.getResolution()
+    if (info.testing || info.autoCeiling !== 1.5 || info.mode !== 'auto' || canvas.width !== 480 ||
+        localStorage.getItem(options.resolutionKey) !== 'auto' || gl.getError())
+      throw Error('Unexpected Auto decision ' + JSON.stringify(info))
+    app.dispose()
+    const reload = createEngine(canvas, options)
+    setup(await reload.load(world, { mode: 'basic' }))
+    if (reload.getResolution().testing || canvas.width !== 480) throw Error('Forgot measured ceiling')
+    reload.dispose()
+    const standard = createEngine(canvas, { ...options, allowSupersampling: false })
+    setup(await standard.load(world, { mode: 'basic' }))
+    if (canvas.width !== 320 || standard.resolutionModes.some(n => n > 1)) throw Error('Unexpected supersampling')
+    standard.dispose()
+    delete document.timeline.currentTime
+    delete window.devicePixelRatio
     return reports
   })
   const { idle, fog, clear, moved, indices, range, same, shift, direct, taa, scaled } = result
@@ -240,7 +302,7 @@ try {
     assert.deepEqual(result[pipeline], expected)
   }
   assert.deepEqual(errors, [])
-  console.log('✓ inactive passes, shadow invalidation, temporal switching and internal resolution')
+  console.log('✓ inactive passes, shadow invalidation, temporal switching, resolution and Auto calibration')
 } finally {
   await browser.close()
   await server.close()
