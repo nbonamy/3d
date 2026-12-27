@@ -148,6 +148,21 @@ world.rendering = {
 - Set `rendering.environmentReflections: false` to also skip the cubemap allocation/capture and reflected scene images in standard opaque materials and tinted glass. This preserves direct highlights, diffuse lighting, sky, textures and transparent glass. Combine it with `reflections: false` for an inexpensive HDR scene without either reflection path. Custom HDR shaders can honor `NO_ENVIRONMENT_REFLECTIONS`; planar mirror/water effects and baked visibility are independent.
 - `emission` adds a glow in both rendering modes. Set a nonnegative multiplier such as `{ id: 31, texture: 'signs', emission: 2 }`. The renderer multiplies the linear texture color by the mesh tint, texture alpha and emission strength. In the default opaque mode, alpha controls only brightness. Without a texture the entire surface emits its tint. The default is 0. Use fixtures to illuminate nearby objects.
 
+### Display a second camera on a surface
+
+Set `rendering.cameraFeed = { material: 13, resolution: [448, 112], fps: 20 }` to share a live view among screens. Use an opaque local material ID with stable triangles. The screen UVs select the crop from the same image, with (0, 0) at bottom left. Reverse U for a mirror. Resolution and update rate are optional and default to the values shown.
+
+```js
+const monitor = new THREE.PerspectiveCamera(36, 448 / 112, 0.1, 150)
+monitor.position.set(0, 2, 5)
+monitor.lookAt(0, 1, 12)
+scene.setCameraFeed?.(monitor)
+```
+
+Update the camera in world space before `scene.render(time)`. Include geometry visible from either camera if you manage visibility yourself. The engine uses time in seconds to refresh the opaque scene and sky. A separate depth-tested draw displays the image without adding a sampler to the main material. The feed skips post-processing, translucent layers and recursive views.
+
+Call `scene.setCameraFeed?.(null)` to stop both the capture and the screen draw. Disabled feeds and basic rendering show the original material.
+
 ### Customize surface shading
 
 Use `rendering.materials.shader` to supply a GLSL 3 function for the mesh. Return `true` with a linear RGB color to replace the material and lighting for a pixel. Return `false` to keep the usual shading. Both paths use the renderer's exposure and output conversion. A blended surface retains its texture alpha when you override the color.

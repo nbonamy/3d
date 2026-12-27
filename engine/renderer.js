@@ -7,6 +7,7 @@ import { sceneCamera } from './world.js'
 import { createSky } from './sky.js'
 import { createGlass } from './render/glass.js'
 import { createBlend } from './render/transparent.js'
+import { createCameraFeed } from './render/camera-feed.js'
 import { createLensDrops } from './render/lens.js'
 import { createSprites } from './render/sprites.js'
 import { programs } from './render/programs.js'
@@ -185,6 +186,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     shader(pipeline.vertex, pipeline.fragment, uniforms, { side: T.DoubleSide, defines }),
   )
   scene.add(mesh)
+  const feed = options.cameraFeed ? createCameraFeed(options, renderer, scene, mesh, rgb) : null
   const glass = defines.HAS_TINTED_GLASS && createGlass(geometry, pipeline, uniforms, options)
   if (glass) scene.add(glass)
   const blend = createBlend(mesh, world)
@@ -466,6 +468,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
       uniforms.mirror.value = mirror.texture
       uniforms.mirrorDepth.value = mirror.depthTexture
     }
+    const panel = feed?.render(time)
     if (glass) glass.visible = true
     if (blend) blend.visible = true
     if (sprites) sprites.mesh.visible = true
@@ -473,6 +476,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     uniforms.pass.value = 0
     renderer.setRenderTarget(main)
     geometryPasses.render(renderer, camera)
+    if (panel) panel.visible = false
     const volumeActive = fog && uniforms.shafts.value !== 0 && uniforms.fogDensity.value > 0
     const occlusionActive = uniforms.aoStrength.value > 0
     const composite = volumeActive || occlusionActive || ssr
@@ -530,6 +534,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     samples++
   }
   function dispose() {
+    feed?.dispose()
     geometryPasses.dispose()
     glass?.material.dispose()
     blend?.material.dispose()
@@ -576,6 +581,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     model,
     setSprites: sprites?.setSprites,
     setLensDrops: drops?.setLensDrops,
+    setCameraFeed: feed?.setCameraFeed,
     camera,
     focus,
     uniforms,

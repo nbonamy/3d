@@ -12,6 +12,22 @@ import { inside } from '../engine/render/regions.js'
 import { sections } from '../engine/render/sections.js'
 import { channel } from '../bake/layers.mjs'
 
+test('a camera feed needs an opaque local material and a positive size and refresh rate', () => {
+  const plan = (cameraFeed) => sceneOptions({
+    build() {},
+    rendering: {
+      cameraFeed, sections: { stride: 32 }, materials: { types: { cutout: 7, tintedGlass: 12 } },
+    },
+  })
+  plan({ material: 11 })
+  for (const material of [-1, 0.1, 7, 12, 32, undefined])
+    assert.throws(() => plan({ material }), /camera feed/i)
+  for (const resolution of [[0, 20], [128], [120, 0.8], '64'])
+    assert.throws(() => plan({ material: 11, resolution }), /camera feed/i)
+  for (const fps of [0, -1, Infinity, NaN])
+    assert.throws(() => plan({ material: 11, fps }), /camera feed/i)
+})
+
 test('each viewer chooses its own mount point without redirecting external or embedded assets', () => {
   for (const [base, path, url] of [
     [undefined, '/scene.bin', './scene.bin'],

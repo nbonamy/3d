@@ -303,6 +303,7 @@ export function createEngine(canvas, options = {}) {
         renderer = createRenderer()
       }
       scene = basicScene(renderer, world, scene)
+      delete view.setCameraFeed
       bindScene()
     }
     function render(time, still, playing = true, capture = false) {

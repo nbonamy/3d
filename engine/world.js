@@ -95,6 +95,22 @@ export function sceneOptions(world) {
         dims: [1, 1, 1],
       }
   const surfaces = surfacePlan(world.rendering)
+  const { cameraFeed, materials, sections } = world.rendering ?? {}
+  if (cameraFeed) {
+    const { material, resolution, fps = 20 } = cameraFeed
+    const { cutout, mesh, tintedGlass } = materials?.types ?? {}
+    if (
+      !Number.isSafeInteger(material) || material < 0 || material >= (sections?.stride ?? Infinity) ||
+      [cutout, mesh, tintedGlass].includes(material) || surfaces.blended.has(material)
+    )
+      throw RangeError('Expected an opaque camera feed material ID')
+    const pixels = (n) => Number.isSafeInteger(n) && n > 0
+    if (resolution !== undefined && (
+      !Array.isArray(resolution) || resolution.length !== 2 || !pixels(resolution[0]) || !pixels(resolution[1])
+    ))
+      throw RangeError('Invalid camera feed resolution')
+    if (!Number.isFinite(fps) || fps <= 0) throw RangeError('Invalid camera feed frame rate')
+  }
   outdoorLighting(world.rendering, surfaces)
   return {
     ...world,
