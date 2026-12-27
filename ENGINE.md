@@ -337,6 +337,21 @@ Use `rendering.hemisphere` from 0 to 1 to reduce ambient light on surfaces facin
 
 For two-sided leaves or fences, bind `rendering.materials.types.cutout` to an unused material ID and set `world.textures.cutout` to an sRGB image URL or data URL. Map the geometry UVs to the image and use linear material RGB as a tint. Pixels with alpha below 0.45 leave holes in both the visible surface and its real-time shadow. A single quad draws both sides. Leave space between atlas cells to avoid bleeding at a distance.
 
+For broad shadows from terrain or clouds, supply a sun visibility map. It stays fixed in world space as the camera and local shadow map move. To keep mist in a valley, give distance haze a base elevation and a height falloff. The two options work independently in HDR and basic mode.
+
+```js
+world.textures.sunMask = 'sun-visibility.png'
+world.rendering.sunMask = { origin: [-600, -400], size: [1200, 800], strength: 0.8 }
+world.rendering.haze = {
+  color: [0.35, 0.46, 0.6], density: 0.003, sunGlow: 0.2,
+  height: { base: 120, falloff: 70 },
+}
+```
+
+The top-left corner of the image is `origin` in world XZ. Columns run toward +X and rows toward +Z over the two positive distances in `size`, in metres. Use an opaque image with linear red values from 0 (shade) to 1 (full sun). The mask multiplies direct diffuse and specular sunlight alongside local shadows. Sky fill, lamps, emissions and positions outside the rectangle are unaffected. Strength defaults to 1. Set it to 0 or omit `rendering.sunMask` to skip loading and sampling the map. An active mask uses one extra texture sampler and no extra render pass.
+
+Haze keeps its full density up to world Y = `base`. Each positive `falloff` metres above that reduces density to about 37% of the previous value. The renderer integrates density along the line of sight to each surface and leaves the sky clear. Omit `height` for uniform density.
+
 ### Animate rigid parts and wet surfaces
 
 Build each moving part around its pivot inside `model.movable(part, buildLocal)`. Before rendering, pass an absolute local-to-world Three.js `Matrix4` to `scene.model.updateTransform(part, matrix)`. Use rotation and translation only. Each update starts from the original vertices and normals and uploads just the ranges for this part. Give separately rotating parts their own keys and compose their world matrices in the application. Dynamic shadows follow the geometry. Reserve `scene.moved()` for refreshing contact maps and the environment capture.

@@ -165,6 +165,8 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     fogImage: u(fog?.texture ?? null),
     reprojection: u(new T.Matrix4()),
   }
+  // Match the exact UNORM8 sky visibility used by water and volumetric light.
+  if (!world.assets.irradiance) uniforms.skyVisibility = u(lightmap.image.data[3] / 255)
   const model = world.build()
   const { geometry, skinning } = model
   if (skinning) {
@@ -218,6 +220,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
       poolGeometry(water),
       shader(surface + waterVert, common + surface + waterFrag, uniforms),
     )
+    if (defines.SUN_MASK) pool.material.defines.SUN_MASK = 1
     seesPool = poolVisibility(pool.geometry, geometry)
     scene.add(pool)
     waves = createWaves(water, camera, mesh, renderer, post, draw, model.rigid)
@@ -315,6 +318,10 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     wide: u(levels[1].end.texture),
     glow: u(levels[2].end.texture),
   })
+  if (defines.HEIGHT_HAZE) {
+    resolve.defines.HEIGHT_HAZE = 1
+    grade.defines.HEIGHT_HAZE = 1
+  }
   const drops = options.lens && createLensDrops(options.lens, grade.uniforms)
   const clearColor = new T.Color()
   if (drops) quad.add(drops.mesh)

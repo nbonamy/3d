@@ -28,8 +28,8 @@ export { createContactMap } from './contacts.js'
 function textureLibrary() {
   const loader = new T.TextureLoader(),
     cache = new Map()
-  function acquire(url, neutral, srgb = false, panorama = false) {
-    const key = panorama ? `sky:${url}` : srgb ? `srgb:${url}` : (url ?? neutral)
+  function acquire(url, neutral, { srgb, panorama, field } = {}) {
+    const key = field ? `field:${url}` : panorama ? `sky:${url}` : srgb ? `srgb:${url}` : (url ?? neutral)
     let entry = cache.get(key)
     if (!entry) {
       const ready = url
@@ -39,9 +39,15 @@ function textureLibrary() {
         count: 0,
         ready: ready.then((map) => {
           if (srgb) map.colorSpace = T.SRGBColorSpace
-          map.wrapS = T.RepeatWrapping
-          map.wrapT = panorama ? T.ClampToEdgeWrapping : T.RepeatWrapping
-          map.anisotropy = 4
+          if (field) {
+            // Bounded linear data, with the first image row at the minimum Z.
+            map.flipY = false
+            map.format = T.RedFormat
+          } else {
+            map.wrapS = T.RepeatWrapping
+            map.wrapT = panorama ? T.ClampToEdgeWrapping : T.RepeatWrapping
+            map.anisotropy = 4
+          }
           map.needsUpdate = true
           entry.map = map
           return map
@@ -207,12 +213,13 @@ export function createEngine(canvas, options = {}) {
       if (world.rendering?.sprites && maps.sprite) requests.push({ key: 'sprite' })
       if (world.sky && maps.sky) requests.push({ key: 'sky', srgb: true, panorama: true })
       const bindings = []
-      for (const { key, uniform, mapDefine, srgb, panorama } of requests) {
+      for (const request of requests) {
+        const { key, uniform, mapDefine } = request
         if (!Object.hasOwn(maps, key) || !maps[key]) {
           if (mapDefine) continue
           throw Error('Missing surface texture: ' + key)
         }
-        const ref = acquire(url(maps[key]), null, srgb, panorama)
+        const ref = acquire(url(maps[key]), null, request)
         refs.push(ref)
         bindings.push({ uniform, mapDefine, key })
       }

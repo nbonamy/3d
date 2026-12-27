@@ -1,5 +1,5 @@
 import { surfacePlan } from './render/mapped.js'
-import { PerspectiveCamera, Vector3 } from 'three'
+import { PerspectiveCamera, Vector2, Vector3, Vector4 } from 'three'
 
 export function sceneCamera({ fov = 43, near = 0.075, far = 85 } = {}) {
   return new PerspectiveCamera(fov, 1, near, far)
@@ -7,6 +7,30 @@ export function sceneCamera({ fov = 43, near = 0.075, far = 85 } = {}) {
 
 function vec(value) {
   return value?.isVector3 ? value.clone() : new Vector3(...value)
+}
+
+// Basic and HDR share the same world coordinates, texture lifetime and uniforms.
+function outdoorLighting({ sunMask, haze } = {}, { maps, uniforms, defines }) {
+  if (sunMask != null) {
+    const { origin, size, strength = 1 } = sunMask
+    const pair = (v) => v?.length === 2 && Number.isFinite(v[0]) && Number.isFinite(v[1])
+    if (!pair(origin) || !pair(size) || size[0] <= 0 || size[1] <= 0 ||
+        !Number.isFinite(strength) || strength < 0 || strength > 1)
+      throw RangeError('Invalid sun mask origin, size or strength')
+    if (strength > 0) {
+      maps.push({ key: 'sunMask', uniform: 'sunMaskMap', field: true })
+      defines.SUN_MASK = 1
+      uniforms.sunMaskBounds = { value: new Vector4(origin[0], origin[1], 1 / size[0], 1 / size[1]) }
+      uniforms.sunMaskStrength = { value: strength }
+    }
+  }
+  if (haze?.height != null) {
+    const { base, falloff } = haze.height
+    if (!Number.isFinite(base) || !Number.isFinite(falloff) || falloff <= 0)
+      throw RangeError('Invalid haze height base or falloff')
+    defines.HEIGHT_HAZE = 1
+    uniforms.hazeHeight = { value: new Vector2(base, 1 / falloff) }
+  }
 }
 
 // Normalize the public scene description without mutating data shared by
@@ -70,9 +94,11 @@ export function sceneOptions(world) {
         hi: focus.clone().addScalar(r).toArray(),
         dims: [1, 1, 1],
       }
+  const surfaces = surfacePlan(world.rendering)
+  outdoorLighting(world.rendering, surfaces)
   return {
     ...world,
-    surfaces: surfacePlan(world.rendering),
+    surfaces,
     focus,
     lighting,
     environment,

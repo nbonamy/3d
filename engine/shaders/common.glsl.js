@@ -10,6 +10,22 @@ float noise(vec2 p){
                mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
 }`
 
+export const sunMask = /* glsl */ `
+#ifdef SUN_MASK
+uniform sampler2D sunMaskMap;
+uniform vec4 sunMaskBounds;
+uniform float sunMaskStrength;
+float sunVisibility(vec3 p){
+    vec2 uv=(p.xz-sunMaskBounds.xy)*sunMaskBounds.zw;
+    float light=texture(sunMaskMap,uv).r;
+    if(any(greaterThan(abs(uv-.5),vec2(.5))))return 1.;
+    return mix(1.,light,sunMaskStrength);
+}
+#else
+#define sunVisibility(p) 1.
+#endif
+`
+
 // A fixed rotated disk. Calculate the original spiral once, independent
 // of fragment position and shadow map resolution.
 let x = 0.326, y = 0.11
@@ -41,6 +57,7 @@ float linearDepth(float depth){
 }
 
 ${noise}
+${sunMask}
 vec3 decodeGI(vec4 v){
 #ifdef TINT_BOUNCE
     return skyTint*(v.a+bounce*4.*v.rgb*v.rgb);
@@ -64,7 +81,7 @@ float shadowLight(vec3 p){
 }
 float visible(vec3 p,vec3 n){
 #ifdef NO_SHADOWS
-    return 1.;
+    return sunVisibility(p);
 #else
     vec3 uv=shadowUV(p+.014*n);
     uv.z-=.00018;
@@ -81,7 +98,7 @@ float visible(vec3 p,vec3 n){
     }
     vec3 edge=abs(uv*2.-1.);
     float fade=smoothstep(.83,1.,max(max(edge.x,edge.y),edge.z));
-    return mix(s,1.,fade*shadowFade);
+    return sunVisibility(p)*mix(s,1.,fade*shadowFade);
 #endif
 }
 

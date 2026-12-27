@@ -381,6 +381,30 @@ test('reflection trace limits and ripple scale require finite physical values', 
   for (const settings of [false, true, { distance: 45, ripple: 0 }]) withSettings(settings)
 })
 
+test('sun visibility and height haze are optional and have independent world-space bounds', () => {
+  const mask = { origin: [-60, 12], size: [400, 800] }
+  const load = (sunMask, height) => sceneOptions({ build() {}, rendering: { sunMask, haze: { height } } })
+  assert.throws(() => load({}), /sun mask/i)
+  for (const bad of [{ origin: [2] }, { origin: [NaN, 0] }, { size: [2, 0] },
+    { size: [-1, 4] }, { size: [2, 3, 4] }, { strength: -1 }, { strength: 1.01 }]) {
+    assert.throws(() => load({ ...mask, ...bad }), /sun mask/i)
+  }
+  for (const height of [{}, { base: Infinity, falloff: 5 }, { base: 0, falloff: 0 }, { base: 0, falloff: -1 }])
+    assert.throws(() => load(null, height), /haze height/i)
+  for (const world of [load(), load({ ...mask, strength: 0 })]) {
+    const p = programs(world, [])
+    assert.ok(!world.surfaces.maps.some(({ key }) => key === 'sunMask'))
+    assert.ok(!p.uniforms.sunMaskBounds && !p.uniforms.hazeHeight)
+  }
+  const world = load(mask, { base: -12, falloff: 25 })
+  const { uniforms } = programs(world, [])
+  assert.ok(world.surfaces.maps.some(({ key }) => key === 'sunMask'))
+  assert.deepEqual(uniforms.sunMaskBounds.value.toArray(), [-60, 12, 1 / 400, 1 / 800])
+  assert.equal(uniforms.sunMaskStrength.value, 1)
+  assert.deepEqual(uniforms.hazeHeight.value.toArray(), [-12, 1 / 25])
+  assert.equal(programs(load({ ...mask, strength: 0.4 }), []).uniforms.sunMaskStrength.value, 0.4)
+})
+
 test('cliff relief and forward haze have independent settings', () => {
   for (const rendering of [
     { cliff: { tileSize: 0 } },

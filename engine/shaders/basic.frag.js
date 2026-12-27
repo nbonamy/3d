@@ -1,4 +1,9 @@
+import { sunMask } from './common.glsl.js'
+import { heightHaze } from './haze.glsl.js'
+
 export const inputs = /* glsl */ `
+${sunMask}
+${heightHaze}
 in vec3 P,N,localP,localN;
 in vec2 coord;
 in vec3 mat;
@@ -21,7 +26,11 @@ export default /* glsl */ `
 float receiverTag(){return mod(round(materialOf(materialCode))*31.,255.)/255.;}
 #endif
 vec4 basicOutput(vec3 rgb){
-    rgb=mix(haze,rgb,exp(-hazeDensity*distance(cameraPosition,P)));
+    float depth=hazeDensity*distance(cameraPosition,P);
+#ifdef HEIGHT_HAZE
+    depth*=hazeFraction(cameraPosition.y,P.y-cameraPosition.y);
+#endif
+    rgb=mix(haze,rgb,exp(-depth));
     rgb*=exposure;
     float alpha=1.;
 #ifdef STATIC_CACHE
@@ -71,13 +80,14 @@ void main(){
         albedo=mat.rgb*texel.rgb;
     }
 #endif
-    float diffuse=max(0.,dot(n,sun));
+    float visibility=sunVisibility(P);
+    float diffuse=visibility*max(0.,dot(n,sun));
     float up=.5+.5*n.y;
     vec3 sky=skyTint*(.17+.24*up+.32*diffuse);
     vec3 d=core-P;
     float direct=max(0.,dot(n,d))*inversesqrt(.01+dot(d,d))/(.48+dot(d,d));
     vec3 room=vec3(.09)+lampsOn*vec3(1.,.79,.56)*(.16+.48*direct);
-    float gloss=pow(max(0.,dot(n,normalize(sun+eye))),mix(84.,6.,rough));
+    float gloss=visibility*pow(max(0.,dot(n,normalize(sun+eye))),mix(84.,6.,rough));
     vec3 rgb=albedo*(room+sky)*mix(1.,up,hemisphere)*contactVisibility(P,normalize(N));
     rgb+=f0*(1.-rough)*(.22+gloss)*skyTint;
     if(kind==MAT_LUMINAIRE)rgb+=lampsOn*litEmission(P);

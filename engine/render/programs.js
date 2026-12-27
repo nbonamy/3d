@@ -34,9 +34,16 @@ uniform vec4 contactUV;
 uniform float circuitPower[CIRCUITS];
 #endif
 `
-const simple = `
+const baked = `
 vec3 indirectLight(vec3 p,vec2 uv){
   return uv.x<0.?decodeGI(probe(p)):decodeGI(texture(lightmap,uv));
+}`
+// Without a bake both lookups return the same sky visibility. Leave
+// the lightmap and probe texture units free for material and skin data.
+const unbaked = `
+uniform float skyVisibility;
+vec3 indirectLight(vec3 p,vec2 uv){
+  return skyTint*skyVisibility;
 }`
 
 // Match the lamp indices even in mixed arrays. A negative inner cosine
@@ -159,7 +166,7 @@ export function programs(world, lamps, layers, contacts) {
     surfaces,
     textile,
     air.surfaces,
-    layers ? responses : simple,
+    layers ? responses : world.assets.irradiance ? baked : unbaked,
     filters,
     details,
     world.surfaces.shader,

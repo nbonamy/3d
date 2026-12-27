@@ -8,14 +8,15 @@ vec3 sceneryLight(vec3 n, vec3 v, float kind){
     float level=smoothstep(-3.,5.7,P.y);
     vec3 light=skyTint*(.17+.19*level+.24*up)+vec3(.003,.003,.004);
     float lit=smoothstep(.1,1.8,P.y+.146*P.x+1.7*sun.y);
-    light+=sunlight*max(0.,dot(n,sun))*(.13+.53*lit)*(.76+.24*level);
+    vec3 directSun=sunlight*sunVisibility(P);
+    light+=directSun*max(0.,dot(n,sun))*(.13+.53*lit)*(.76+.24*level);
     if(kind==SCENERY_EVERGREEN || kind==SCENERY_DECIDUOUS){
         vec2 leafUV=P.xy+vec2(.36,.81)*P.z;
         float leaves=noise(leafUV*6.2)*.34+noise(leafUV*24.)*.43+noise(leafUV*77.)*.23;
         float density=kind==SCENERY_EVERGREEN?1.:leafCover;
         leaves+=.21*(noise(leafUV*2.41)-.5);
         if(leaves-.29*pow(1.-clamp(dot(n,v),0.,1.),2.)<.41+(1.-density))discard;
-        light=skyTint*.32+sunlight*(.38+.34*dot(n,sun));
+        light=skyTint*.32+directSun*(.38+.34*dot(n,sun));
         albedo*=.31+1.25*leaves;
     }
     if(kind==SCENERY_TIMBER) albedo*=.72+.41*noise(vec2(P.x*110.+P.z*49.,P.y*1.7));
@@ -57,7 +58,7 @@ vec3 sceneryLight(vec3 n, vec3 v, float kind){
     }
     if(kind==SCENERY_TOWER && abs(n.y)<.5){
         // Window bays on the far skyline.
-        result=albedo*(skyTint*.53+.23*sunlight*max(0.,dot(n,sun)));
+        result=albedo*(skyTint*.53+.23*directSun*max(0.,dot(n,sun)));
         vec2 bay=face/vec2(1.32,2.16);
         vec2 edge=abs(fract(bay)-.5);
         vec2 glass=1.-smoothstep(vec2(.24,.19),vec2(.38,.34),edge);
