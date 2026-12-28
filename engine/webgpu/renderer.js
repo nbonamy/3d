@@ -148,7 +148,11 @@ export async function createRenderer(device, catalog, format, live) {
   const align = device.limits.minUniformBufferOffsetAlignment / 4
   let encoder, context, cursor, screenView, horizon
   const clear = new Color()
-  function begin() {
+  const presentation = { device, format, alphaMode: 'opaque' }
+  function begin(capture = false) {
+    // Two synchronous snapshots may otherwise read the same presented
+    // image in WebKit. Give a still its own current texture before drawing.
+    if (capture && screenView) context.configure(presentation)
     cursor = 0
     encoder = device.createCommandEncoder()
     screenView = null
@@ -295,7 +299,7 @@ export async function createRenderer(device, catalog, format, live) {
   function attach(canvas) {
     context = canvas.getContext('webgpu')
     if (!context) throw Error('Cannot create a WebGPU canvas')
-    context.configure({ device, format, alphaMode: 'opaque' })
+    context.configure(presentation)
     renderer.getDrawingBufferSize = out => out.set(canvas.width, canvas.height)
     renderer.setSize = (w, h) => {
       if (canvas.width !== w) canvas.width = w

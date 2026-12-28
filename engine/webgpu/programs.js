@@ -6,6 +6,7 @@ export function definesOf(material) {
 export function programKey(material) {
   const stages = [definesOf(material), material.vertexShader, material.fragmentShader]
   if (material.profile?.custom) stages.push(material.profile.custom)
+  if (material.profile?.planes) stages.push(material.profile.planes)
   if (material.mist || material.horizonCache) stages.push(material.mist, !!material.horizonCache)
   const text = JSON.stringify(stages)
   let a = 0, b = 1
@@ -29,6 +30,8 @@ export function drawList(root) {
     a.renderOrder - b.renderOrder)
 }
 
+const packedSize = { float: 1, vec2: 2, vec3: 3, vec4: 4 }
+
 // The compiler reserves whole 16-byte slots. Matrix columns, array entries
 // and scalar bit patterns match the WGSL uniform address space.
 export function writeUniforms(fields, dst, uniforms, camera, ints = new Int32Array(dst.buffer, dst.byteOffset, dst.length), modelView) {
@@ -49,6 +52,16 @@ export function writeUniforms(fields, dst, uniforms, camera, ints = new Int32Arr
       default: v = uniforms[name]?.value
     }
     if (v == null) continue
+    // Packed vector arrays have no padding in application memory. WGSL
+    // uniform array elements start on 16-byte boundaries, even vec2.
+    if (v instanceof Float32Array) {
+      const size = packedSize[type]
+      if (v.length !== count * size) throw RangeError('Unexpected WebGPU uniform length for ' + name)
+      if (size === 4) dst.set(v, offset)
+      else for (let i = 0; i < count; i++)
+        for (let j = 0; j < size; j++) dst[offset + i * 4 + j] = v[i * size + j]
+      continue
+    }
     for (let i = 0; i < count; i++) {
       const item = Array.isArray(v) || ArrayBuffer.isView(v) ? v[i] : v
       const index = offset + i * (type === 'mat4' ? 16 : 4)

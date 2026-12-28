@@ -14,8 +14,8 @@ export function bindings() {
   function uniform(name, type, count) {
     // A scalar array also needs a 16-byte stride in uniform storage.
     // The writer puts each value in the first component of its slot.
-    const value = count && type === 'float' ? 'vec4f' : types[type]
-    if (!value || count && !['float', 'mat4', 'vec4', 'vec3'].includes(type)) throw Error('Unsupported uniform ' + name)
+    const value = count && (type === 'float' || type === 'vec2') ? 'vec4f' : types[type]
+    if (!value || count && type === 'int') throw Error('Unsupported uniform ' + name)
     const field = name === 'pass' ? 'mode' : name
     fields.push({ name, type, offset: floats, count: count ?? 1 })
     members.push(`  @align(16) ${field}: ${count ? `array<${value}, ${count}>` : value},`)

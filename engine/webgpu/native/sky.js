@@ -201,6 +201,7 @@ export function sky(mat) {
   const { uniform, texture, program } = bindings()
   uniform('projectionMatrix', 'mat4')
   uniform('viewMatrix', 'mat4')
+  if (!mat.standardSky) uniform('cameraPosition', 'vec3')
   uniform('time', 'float')
   uniform('solar', 'vec3')
   uniform('lunar', 'vec3')

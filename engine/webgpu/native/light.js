@@ -1,4 +1,4 @@
-import { scalar } from '../../render/regions.js'
+import { scalar, inside } from '../../render/regions.js'
 
 // Nine fixed taps, with the same spiral and subpixel offsets as the HDR map.
 function shadowTaps() {
@@ -11,7 +11,38 @@ function shadowTaps() {
   }).join('\n')
 }
 
-export function skyLight({ uniform, texture }, { SUN_MASK: mask, NO_SHADOWS: unshadowed }) {
+// A negative atlas coordinate samples the probe volume for moving geometry.
+// The volume pass needs the same decode, but never samples the atlas.
+export const decodeGI = /* wgsl */ `
+fn decodeGI(v: vec4f) -> vec3f {
+  return v.a * u.skyTint + u.bounce * 4.0 * v.rgb * v.rgb;
+}
+`
+
+function indirect({ uniform, texture }, baked) {
+  if (!baked) {
+    uniform('skyVisibility', 'float')
+    return 'fn indirectLight(p: vec3f, uv: vec2f) -> vec3f { return u.skyTint * u.skyVisibility; }'
+  }
+  uniform('bounce', 'float')
+  uniform('gridLo', 'vec3')
+  uniform('gridHi', 'vec3')
+  texture('grid', 'sampler3D')
+  texture('lightmap')
+  return /* wgsl */ `
+${decodeGI}
+fn indirectLight(p: vec3f, uv: vec2f) -> vec3f {
+  if (uv.x < 0.0) {
+    let size = vec3f(textureDimensions(grid));
+    let cell = ((p - u.gridLo) / (u.gridHi - u.gridLo) * (size - 1.0) + .5) / size;
+    return decodeGI(textureSampleLevel(grid, gridSampler, cell, 0.0));
+  }
+  return decodeGI(textureSampleLevel(lightmap, lightmapSampler, uv, 0.0));
+}
+`
+}
+
+export function skyLight({ uniform, texture }, { SUN_MASK: mask, NO_SHADOWS: unshadowed, LIGHTMAP: baked }) {
   if (mask) {
     uniform('sunMaskBounds', 'vec4')
     uniform('sunMaskStrength', 'float')
@@ -22,11 +53,13 @@ export function skyLight({ uniform, texture }, { SUN_MASK: mask, NO_SHADOWS: uns
     uniform('shadowFade', 'float')
     texture('shadowAtlas', 'sampler2DShadow')
   }
-  for (const name of ['skyVisibility', 'hemisphere']) uniform(name, 'float')
+  uniform('hemisphere', 'float')
   for (const name of ['sun', 'sunlight', 'skyTint']) uniform(name, 'vec3')
   return /* wgsl */ `
-fn sky(normal: vec3f) -> vec3f {
-  return u.skyTint * u.skyVisibility * mix(1.0, .5 + .5 * normal.y, u.hemisphere);
+${indirect({ uniform, texture }, baked)}
+fn sky(v: Vertex, normal: vec3f) -> vec3f {
+  let ambient = indirectLight(v.p + normal * .29, ${baked ? 'v.atlas' : 'vec2f(-1)'});
+  return ambient * mix(1.0, .5 + .5 * normal.y, u.hemisphere);
 }
 
 fn sunVisibility(p: vec3f, normal: vec3f) -> f32 {
@@ -48,9 +81,13 @@ ${shadowTaps()}
 }
 
 export function lights({ profile, defines }, { uniform, texture }) {
-  const { groundShadow: ground, groundShadows: additional = [], fixtures, primary } = profile
+  const { groundShadow: ground, groundShadows: additional = [], planes = [], fixtures, primary } = profile
   const { LAMP_COUNT: count, SPOTLIGHTS: spots } = defines
   const sky = skyLight({ uniform, texture }, defines)
+  if (planes.length) {
+    uniform('contactUV', 'vec4')
+    texture('contacts')
+  }
   if (ground) uniform('groundTransform', 'mat4')
   if (additional.length) uniform('groundTransforms', 'mat4', additional.length)
   const shadow = ({ size, opacity = .8 }, pose) =>
@@ -81,6 +118,9 @@ fn footprint(p: vec3f, pose: mat4x4f, size: vec2f, opacity: f32) -> f32 {
 fn contact(p: vec3f, normal: vec3f) -> f32 {
   if (normal.y < .65) { return 1.0; }
   var visibility = 1.0;
+  ${planes.map(({ bounds, height, tolerance = .025 }) => `if (${inside('p', bounds)} && abs(p.y - (${scalar(height)})) < ${scalar(tolerance)}) {
+    visibility = textureSampleLevel(contacts, contactsSampler, p.xz * u.contactUV.xy + u.contactUV.zw, 0.0).r;
+  }`).join('\n  ')}
   ${ground ? shadow(ground, 'u.groundTransform') : ''}
   ${additional.map((s, i) => shadow(s, `u.groundTransforms[${i}]`)).join('\n  ')}
   return visibility;

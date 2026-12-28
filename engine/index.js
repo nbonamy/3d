@@ -33,11 +33,15 @@ function validateMode(mode) {
   if (mode !== 'auto' && mode !== 'basic') throw RangeError('Expected auto or basic rendering')
 }
 
+function validateBackend(backend) {
+  if (backend !== 'webgl2' && backend !== 'webgpu') throw RangeError('Expected webgl2 or webgpu backend')
+}
+
 export function createEngine(canvas, options = {}) {
   const { assetBase = './', textures = {}, embedded = {}, rendererOptions = {}, mode = 'auto', resolutionKey } = options
   validateMode(mode)
   const { backend = 'webgl2', onCanvasChange } = options
-  if (backend !== 'webgl2' && backend !== 'webgpu') throw RangeError('Expected webgl2 or webgpu backend')
+  validateBackend(backend)
   const preference = resolutionPreference(canvas.ownerDocument?.defaultView, resolutionKey, options)
   function setResolution(value, settings) {
     const changed = value !== preference.mode
@@ -166,9 +170,10 @@ export function createEngine(canvas, options = {}) {
     }
     return { ...scene, mode: 'hdr', dispose: release }
   }
-  async function load(description, { mode: requestedMode = mode, onProgress } = {}) {
+  async function load(description, { mode: requestedMode = mode, backend: requestedBackend = backend, onProgress } = {}) {
     if (disposed) throw Error('Engine disposed')
     validateMode(requestedMode)
+    validateBackend(requestedBackend)
     const world = sceneOptions(description)
     const display = createDisplay(canvas, preference, world.rendering)
     const serial = ++generation
@@ -197,7 +202,7 @@ export function createEngine(canvas, options = {}) {
       }
     }
     try {
-      if (backend === 'webgpu' && requestedMode !== 'basic') {
+      if (requestedBackend === 'webgpu' && requestedMode !== 'basic') {
         try {
           const { createBackend } = await import('./webgpu/backend.js')
           if (serial === generation) gpu = await createBackend(world)
@@ -305,7 +310,7 @@ export function createEngine(canvas, options = {}) {
       if (gpu) {
         display.before(still, playing, capture)
         try {
-          gpu.renderer.begin()
+          gpu.renderer.begin(capture)
           scene.render(time, still, copies)
           gpu.renderer.finish()
           display.after()

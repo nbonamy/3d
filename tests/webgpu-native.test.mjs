@@ -72,7 +72,7 @@ test('custom shaders and unsupported passes never silently use a lookalike mater
   const attempt = patch => compile([{ ...world, ...patch }], { native: ['scene'] })
   assert.throws(() => attempt({ profile: { ...world.profile, unsupported: ['custom shader'] } }), /custom shader/)
   assert.throws(() => attempt({ defines: { ...world.defines, HAS_WATER: true } }), /HAS_WATER/)
-  assert.throws(() => attempt({ profile: { ...world.profile, types: { snow: 55 } } }), /snow/)
+  assert.throws(() => attempt({ profile: { ...world.profile, types: { masonry: 55 } } }), /masonry/)
   assert.throws(() => attempt({ profile: { ...world.profile, surfaces: [{ id: 20, projection: 'other' }] } }), /other/)
 })
 

@@ -189,6 +189,18 @@ try {
     check(captures === 1, 'Recovery shifted the feed capture times')
     const retry = await reused.load(description)
     check(retry.backend === 'webgpu', 'Device was not reacquired')
+    reused.setResolution(.5)
+    const savedRequests = requests
+    const glHDR = await reused.load(description, { backend: 'webgl2' })
+    draw(glHDR)
+    check(glHDR.backend === 'webgl2' && glHDR.mode === 'hdr' && !glHDR.fallback &&
+      requests === savedRequests && reused.canvas.isConnected, 'Per-load WebGL2 HDR override')
+    const preferred = await reused.load(description)
+    draw(preferred)
+    check(preferred.backend === 'webgpu' && requests === savedRequests + 1 &&
+      reused.getResolution().width === 200, 'Per-load override persisted or changed resolution')
+    const badBackend = await reused.load(description, { backend: 'other' }).catch(error => error)
+    check(badBackend instanceof RangeError, 'Invalid backend silently accepted')
     const old = reused.canvas
     reused.dispose()
     const again = createEngine(old)

@@ -77,13 +77,13 @@ fn microSurface(v: Vertex, s: Surface, strength: vec2f) -> Surface {
 `
 
 const stock = bevel => /* wgsl */ `
-fn substrate(v: Vertex, n: vec3f, uv: vec2f, axis: vec3f) -> Surface {
+fn substrate(v: Vertex, kind: u32, n: vec3f, uv: vec2f, axis: vec3f) -> Surface {
   let grain = textureSample(stoneMap, stoneMapSampler, uv * .49).g - .765;
   let stain = textureSample(stoneMap, stoneMapSampler, uv * .135 + vec2f(.2, .35)).g - .765;
   ${bevel ? `let dist = min(v.uv, vec2f(1) - v.uv) * v.dimensions;
   let bevel = select(0.0, max(0.0, .025 + grain * .024 - min(dist.x, dist.y)), v.dimensions.x > 0.0);` : 'const bevel = 0.0;'}
   var s = Surface(n, v.tint, vec3f(.038), .71, 0.0, 0.0, vec3f(0));
-  if (v.kind == 7u) {
+  if (kind == 7u) {
     let board = select(uv.yx, uv, axis.y > .65);
     let ring = board.y * 29.0 + noise(board * vec2f(.67, 4.2)) * 1.5 + .23 * noise(board * vec2f(1.1, 15));
     let line = pow(.5 + .5 * sin(6.283 * ring), 4.0);
@@ -93,27 +93,27 @@ fn substrate(v: Vertex, n: vec3f, uv: vec2f, axis: vec3f) -> Surface {
     s.rough = clamp(.39 + .12 * figure + .07 * line + .21 * grain, .2, .67);
     s.n = relief(v.p, n, figure * .00073 - line * .000061 + grain * .00052 - bevel * .25);
     s.environment = .61;
-  } else if (v.kind == 9u) {
+  } else if (kind == 9u) {
     let wear = noise(uv * 52.0);
     s.diffuse *= .92 + grain * .21 + wear * .135;
     s.f0 = vec3f(.058, .06, .061);
     s.rough = .212 + wear * .047 + .18 * grain;
     s.n = relief(v.p, n, grain * .000083 + stain * .00024);
     s.environment = .89;
-  } else if (v.kind == 0u || v.kind == 1u) {
+  } else if (kind == 0u || kind == 1u) {
     let patina = noise(uv * 3.1) + noise(uv * 18.0) * .18 + stain;
     s.diffuse *= clamp(1.0 + grain * 1.58 + stain * .89, .17, 1.56);
     s.diffuse *= mix(.85, 1.1, patina);
-    s.rough = clamp(.73 - .23 * f32(v.kind) + grain, .14, .93);
+    s.rough = clamp(.73 - .23 * f32(kind) + grain, .14, .93);
     s.n = relief(v.p, n, grain * .00175 + stain * .003 - bevel * .62);
-  } else if (v.kind == 2u || v.kind == 3u) {
+  } else if (kind == 2u || kind == 3u) {
     let patina = noise(uv * 3.1) + noise(uv * 18.0) * .18 + stain;
     let brass = textureSample(bronzeMap, bronzeMapSampler, uv * 1.18).rgb;
     let corrosion = 1.0 - smoothstep(-.03, .189, brass.r - brass.g);
-    let oxide = saturate((1.0 - smoothstep(.12, .52, patina)) * .56 + corrosion) * select(.94, .09, v.kind == 3u);
+    let oxide = saturate((1.0 - smoothstep(.12, .52, patina)) * .56 + corrosion) * select(.94, .09, kind == 3u);
     s.diffuse = vec3f(.032, .14, .117) * oxide;
     s.f0 = mix(v.tint * clamp(.56 + brass.r, .68, 1.26), vec3f(.05, .093, .081), oxide);
-    s.rough = clamp(select(.34, .227, v.kind == 3u) + oxide * .38 + grain * .21 + .24 * (.49 - brass.g), .17, .87);
+    s.rough = clamp(select(.34, .227, kind == 3u) + oxide * .38 + grain * .21 + .24 * (.49 - brass.g), .17, .87);
     s.n = relief(v.p, n, grain * .00026 + brass.g * .00044);
     s.environment = 1.0;
   } else {
@@ -140,6 +140,59 @@ fn triplanar(image: texture_2d<f32>, smp: sampler, p: vec3f, n: vec3f) -> vec4f 
          textureSample(image, smp, p.xy) * weight.z;
 }
 `
+
+const weave = /* wgsl */ `
+fn weave(uv: vec2f) -> f32 {
+  let root = uv * 410.0;
+  let bands = cos(root.x) * cos(root.y);
+  let width = fwidth(root);
+  return mix(.94 + .051 * bands + .115 * noise(root * .49), 1.0, smoothstep(.45, 3.0, max(width.x, width.y)));
+}
+`
+
+// Named fabric and snow finishes start with the matte base (8).
+const rug = /* wgsl */ `
+    var s = substrate(v, 8u, n, uv, axis);
+    let p = uv * vec2f(40, 18);
+    let r = p.y + abs(fract(p.x) - .5) * 1.1;
+    let spread = clamp(fwidth(r), .003, .2);
+    let stitch = 1.0 - smoothstep(.225 - spread, .225 + spread, abs(fract(r + .5) - .5));
+    s.diffuse *= mix(.52, 1.39, stitch * (.94 + .06 * sin(55.0 * r))) * weave(uv);
+    s.rough = .89;
+    return s;`
+
+const damask = /* wgsl */ `
+    var s = substrate(v, 8u, n, uv, axis);
+    let row = uv * vec2f(5.4, 4.17);
+    let q = abs(fract(row + vec2f(fract(floor(row.y) * .5), 0)) - .5);
+    let radius = length(q);
+    let petals = .108 + .031 * cos(6.0 * atan2(q.y, q.x + .000001));
+    let motif = step(abs(radius - .192 - petals), .028) + .91 * step(radius, petals)
+              + .77 * step(length(q - vec2f(.204, .15)), .047);
+    s.diffuse *= weave(uv) * (.95 + .17 * motif);
+    return s;`
+
+function frost(key, mapped) {
+  const ice = key === 'ice'
+  const sample = ice ? 'triplanar(iceMap, iceMapSampler, v.p / params.x, n)'
+    : 'textureSample(snowMap, snowMapSampler, v.p.xz / params.x)'
+  return /* wgsl */ `
+    let params = u.${key}Params;
+    let tint = ${mapped ? sample + '.rgb' : 'vec3f(1)'};
+    ${ice ? `let w = projectionWeights(n);
+    let grain = triplanarNoise(v.p * 65.0, w);
+    let drift = triplanarNoise(v.p * vec3f(.8, 2.4, 2.4), w);`
+    : `let grain = noise(v.p.xz * 65.0) - .5;
+    let drift = noise(v.p.xz * vec2f(.8, 2.4)) - .5;`}
+    let height = dot(tint, vec3f(.2126, .7152, .0722));
+    let detail = 1.0 - smoothstep(.012, .065, length(fwidth(${ice ? 'v.p' : 'v.p.xz'})));
+    let diffuse = v.tint * tint * (1.0 + drift * .09 + grain * .08 * detail);
+    let normal = relief(v.p, ${ice ? 'n' : 'substrate(v, 8u, n, uv, axis).n'},
+      params.y * ((height + drift * .75) * ${ice ? '.0018' : '.008'} + grain * detail * .00052));
+    ${ice ? 'return Surface(normal, diffuse, vec3f(.052), .16 + .13 * (1.0 - height), 0.0, .89, vec3f(0));'
+    : `let rough = .63 + .12 * drift - .32 * smoothstep(.3, .48, grain) * detail;
+    return Surface(normal, diffuse, vec3f(.037), rough, 0.0, 0.0, vec3f(0));`}`
+}
 
 // Bind each image once and only generate branches for requested finishes.
 // The world has already validated IDs, layer strengths and tile parameters.
@@ -169,6 +222,15 @@ export function material({ profile, defines }, { uniform, texture }) {
   }
   add(types.wetAsphalt, 'return pavement(v, n, false, drainage);')
   add(types.roadPaint, 'return pavement(v, n, true, drainage);')
+  add(types.rug, rug)
+  add(types.damask, damask)
+  for (const key of ['snow', 'ice']) {
+    if (types[key] == null) continue
+    uniform(key + 'Params', 'vec3')
+    const mapped = defines[key.toUpperCase() + '_MAP']
+    if (mapped) texture(key + 'Map')
+    add(types[key], frost(key, mapped))
+  }
   if (types.cliff != null) {
     uniform('cliffParams', 'vec3')
     if (defines.CLIFF_MAP) texture('cliffMap')
@@ -216,7 +278,8 @@ export function material({ profile, defines }, { uniform, texture }) {
   return /* wgsl */ `
 ${defines.BLEND_PASS ? 'var<private> coverage: f32;' : ''}
 ${stock(defines.HAS_BEVEL)}
-${types.cliff != null || surfaces.some(s => s.projection === 'triplanar') ? triplanar : ''}
+${types.rug != null || types.damask != null ? weave : ''}
+${types.cliff != null || types.ice != null || surfaces.some(s => s.projection === 'triplanar') ? triplanar : ''}
 ${road ? aggregate(defines.ASPHALT_MAP) : ''}
 ${defines.OBJECT_DETAIL ? detail : ''}
 
@@ -225,7 +288,7 @@ fn finish(v: Vertex, n: vec3f, drainage: f32) -> Surface {
   let pos = ${defines.BONE_PALETTE ? 'v.localP' : 'v.p'};
   let uv = select(select(pos.zy, pos.xy, axis.z > axis.x), pos.xz, axis.y > .65);
 ${cases.join('\n')}
-  return substrate(v, n, uv, axis);
+  return substrate(v, v.kind, n, uv, axis);
 }
 
 fn material(v: Vertex, n: vec3f) -> Surface {

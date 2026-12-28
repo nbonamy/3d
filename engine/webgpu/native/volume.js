@@ -1,4 +1,5 @@
 import { bindings, noise } from './bindings.js'
+import { decodeGI } from './light.js'
 
 // The standard bounded volume shares the unbaked scene's one sky sample.
 // Clip once to its world bounds before walking the directional shadow map.
@@ -20,7 +21,9 @@ export function volume(mat) {
   const shadow = !mat.defines.NO_SHADOWS
   for (const name of ['toWorld', 'inverseProjection']) uniform(name, 'mat4')
   for (const name of ['gridLo', 'gridHi', 'sunlight', 'sun', 'eye', 'core', 'bulb', 'skyTint']) uniform(name, 'vec3')
-  for (const name of ['skyVisibility', 'fogRange', 'fogDensity', 'frame']) uniform(name, 'float')
+  const baked = mat.defines.LIGHTMAP
+  for (const name of [baked ? 'bounce' : 'skyVisibility', 'fogRange', 'fogDensity', 'frame']) uniform(name, 'float')
+  if (baked) texture('grid', 'sampler3D')
   uniform('steps', 'int')
   texture('zBuffer', 'depth')
   if (shadow) {
@@ -30,6 +33,7 @@ export function volume(mat) {
   return fullscreen(mat, /* wgsl */ `
 ${noise}
 ${interval}
+${baked ? decodeGI : ''}
 @fragment fn main(@builtin(position) coord: vec4f, @location(0) st: vec2f) -> @location(0) vec4f {
   let z = textureLoad(zBuffer, vec2i(st * vec2f(textureDimensions(zBuffer))), 0);
   let clip = u.inverseProjection * vec4f(st * 2.0 - 1.0, z * 2.0 - 1.0, 1);
@@ -52,10 +56,15 @@ ${interval}
   var attenuation = exp(-start * .038) * spacing * .0125 * u.fogDensity;
   let phase = .36 + .11 / pow(max(.05, 1.3 - 1.1 * dot(ray, u.sun)), 1.5);
   let direct = u.sunlight * phase * .89;
-  let sky = u.skyTint * u.skyVisibility * .86;
+  ${baked ? `let size = vec3f(textureDimensions(grid));
+  let scale = (size - 1.0) / size / (u.gridHi - u.gridLo);
+  var uv = (p - u.gridLo) * scale + .5 / size;
+  let stepUV = step * scale;` : 'let sky = u.skyTint * u.skyVisibility * .86;'}
   var scatter = vec3f(0);
   for (var i = 0; i < count; i++) {
     let light = ${shadow ? 'textureSampleCompareLevel(shadowAtlas, shadowAtlasSampler, shadow.xy, shadow.z)' : '1.0'};
+    ${baked ? `let sky = decodeGI(textureSampleLevel(grid, gridSampler, uv, 0.0)) * .86;
+    uv += stepUV;` : ''}
     scatter += (light * direct + sky + u.bulb / (dot(delta, delta) + .08) * .65) * attenuation;
     attenuation *= decay;
     ${shadow ? 'shadow += shift;' : ''}

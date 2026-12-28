@@ -44,7 +44,14 @@ Press **Backquote** (the key below Esc on a US keyboard) to toggle the FPS count
 
 `createEngine` uses WebGL 2 by default. In the default `auto` mode it uses HDR when available. If floating-point targets are unavailable, an HDR shader fails to link, or the browser restores a lost WebGL context, subsequent WebGL loads use basic rendering even when requesting `auto`. An automatic fallback keeps the current camera, floor and live geometry.
 
-Pass `{ backend: 'webgpu' }` to opt into [native WebGPU](engine/webgpu/README.md) for supported outdoor HDR scenes. Check `scene.backend` for `webgpu` or `webgl2` and `scene.fallback` for a diagnostic if WebGPU failed. Unsupported scenes, unavailable devices and device loss use WebGL 2. Basic mode always uses WebGL 2. The same resolution settings, FPS counter and `scene.renderCapture(time)` work on both backends.
+Pass `{ backend: 'webgpu' }` to prefer [native WebGPU](engine/webgpu/README.md) for supported HDR scenes. Check `scene.backend` for `webgpu` or `webgl2` and `scene.fallback` for a diagnostic if WebGPU failed. Unsupported scenes, unavailable devices and device loss use WebGL 2. Basic mode always uses WebGL 2. The same resolution settings, FPS counter and `scene.renderCapture(time)` work on both backends.
+
+Use `engine.load(world, { backend: 'webgl2' })` to select WebGL 2 for one scene while retaining HDR. Omitting `backend` on the next load restores the preference set on the engine. A game can use a query parameter to force WebGL 2 for comparisons.
+
+```js
+const useGPU = navigator.gpu && !new URLSearchParams(location.search).has('webgl2')
+const engine = createEngine(canvas, { backend: useGPU ? 'webgpu' : 'webgl2' })
+```
 
 Read `engine.canvas` for the current drawing surface. Browsers bind a canvas to one context type. When switching types the engine replaces the canvas in place and calls `onCanvasChange(next, previous)` if supplied. Rebind canvas-specific controls there or attach them to a stable parent. Keep HUD elements outside the canvas.
 

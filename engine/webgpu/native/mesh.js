@@ -3,11 +3,14 @@ import { forward, coverage } from './surface.js'
 
 const supported = new Set([
   'NO_SHADOWS', 'NO_ENVIRONMENT_REFLECTIONS', 'SUN_MASK', 'HEIGHT_HAZE', 'OBJECT_DETAIL', 'SCATTER_HIGHLIGHTS',
-  'CLIFF_MAP', 'ASPHALT_MAP', 'LAMP_COUNT', 'HAS_TINTED_GLASS', 'HAS_BEVEL',
+  'CLIFF_MAP', 'ASPHALT_MAP', 'SNOW_MAP', 'ICE_MAP', 'LIGHTMAP', 'LAMP_COUNT', 'HAS_TINTED_GLASS', 'HAS_BEVEL',
   'SECTION_TRANSFORM', 'SECONDARY_CLIP', 'FINISHES', 'HAS_CUTOUT', 'SPOTLIGHTS',
   'HAS_SPIN', 'BONE_PALETTE', 'RIGID_PALETTE', 'DEPTH_ONLY', 'GLASS_PASS', 'SOLID_BATCH', 'BLENDED_SURFACE', 'BLEND_PASS',
 ])
-const finishes = new Set(['cliff', 'wetAsphalt', 'roadPaint', 'clearcoat', 'metallicPaint', 'cutout', 'steel', 'tintedGlass', 'led'])
+const finishes = new Set([
+  'cliff', 'snow', 'ice', 'wetAsphalt', 'roadPaint', 'clearcoat', 'metallicPaint',
+  'cutout', 'steel', 'tintedGlass', 'led', 'rug', 'damask',
+])
 
 function checkProfile({ profile, defines }) {
   const { unsupported = [], types = {}, surfaces = [], asphalt } = profile
@@ -116,8 +119,10 @@ export function mesh(mat) {
     varying('uv', 'vec2f', 'uv')
     if (cutout && !solid) texture('cutoutMap')
   }
-  if (scene || panel || rigid) input('lm', 'vec2f')
-  if (scene || panel) varying('motion', 'f32', 'lm.y')
+  const atlas = scene || (alpha && mat.defines.LIGHTMAP)
+  if (atlas || panel || rigid) input('lm', 'vec2f')
+  if (atlas) varying('atlas', 'vec2f', 'lm')
+  if (panel) varying('motion', 'f32', 'lm.y')
   if (scene) {
     if (mat.defines.HAS_BEVEL) {
       input('edge', 'vec2f')

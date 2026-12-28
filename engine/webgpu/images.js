@@ -1,4 +1,4 @@
-import { FloatType, UnsignedByteType, NearestFilter, RepeatWrapping, SRGBColorSpace } from 'three'
+import { FloatType, UnsignedByteType, RedFormat, NearestFilter, RepeatWrapping, SRGBColorSpace } from 'three'
 
 // Snapshot decoded images before their first queue upload. WebKit can
 // otherwise copy a later HTML image into the first texture of a batch.
@@ -144,24 +144,27 @@ export function images(device) {
     if (entry?.version === source.version) return entry.view
     const { width, height, data, depth = 1 } = source.image
     const float = source.type === FloatType
+    // External images are copied as RGBA even when only their red channel
+    // is sampled. A data texture supplies its actual, possibly single-channel rows.
+    const red = data && source.format === RedFormat && !float
     const size = [width, height, depth]
     if (!entry) {
       const texture = device.createTexture({
         size, dimension: source.isData3DTexture ? '3d' : '2d',
         mipLevelCount: source.generateMipmaps ? mipCount(width, height) : 1,
-        format: float ? 'rgba32float' : source.colorSpace === SRGBColorSpace ? 'rgba8unorm-srgb' : 'rgba8unorm',
-        usage: TEXTURE_BINDING | COPY_DST | (data ? 0 : RENDER_ATTACHMENT),
+        format: red ? 'r8unorm' : float ? 'rgba32float' : source.colorSpace === SRGBColorSpace ? 'rgba8unorm-srgb' : 'rgba8unorm',
+        usage: TEXTURE_BINDING | COPY_DST | (data && !source.generateMipmaps ? 0 : RENDER_ATTACHMENT),
       })
       entry = { texture, view: texture.createView() }
       images.set(source, entry)
     }
     const { texture } = entry
     if (data) {
-      device.queue.writeTexture({ texture }, data, { bytesPerRow: width * (float ? 16 : 4), rowsPerImage: height }, size)
+      device.queue.writeTexture({ texture }, data, { bytesPerRow: width * (red ? 1 : float ? 16 : 4), rowsPerImage: height }, size)
     } else {
       device.queue.copyExternalImageToTexture({ source: sources.get(source) ?? source.image, flipY: source.flipY }, { texture }, size)
-      mipmaps(encoder, texture)
     }
+    mipmaps(encoder, texture)
     entry.version = source.version
     return entry.view
   }

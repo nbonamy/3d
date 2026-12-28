@@ -24,7 +24,7 @@ fn foliage(v: Vertex, n: vec3f, view: vec3f) -> vec3f {
   let variation = .76 + .35 * noise(v.uv * 15.0) + .3 * vein;
   let light = sunVisibility(v.p, u.sun) * (.23 + .67 * abs(dot(n, u.sun)));
   let delta = u.core - v.p;
-  let fill = u.skyTint * u.skyVisibility + u.sunlight * light + u.bulb / (.5 + dot(delta, delta));
+  let fill = indirectLight(v.p + vec3f(0, .2, 0), vec2f(-1)) + u.sunlight * light + u.bulb / (.5 + dot(delta, delta));
   return v.tint * variation * fill + .042 * u.sunlight * light * pow(max(0.0, dot(n, normalize(u.sun + view))), 14.0);
 }
 `
@@ -33,7 +33,7 @@ const shadeCutout = /* wgsl */ `
     let texel = textureSample(cutoutMap, cutoutMapSampler, v.uv);
     if (texel.a < .45) { discard; }
     let sunlight = sunVisibility(v.p, n) * (.24 + .62 * abs(dot(n, u.sun)));
-    return vec4f(v.tint * texel.rgb * (sky(n) + u.sunlight * sunlight), 1);
+    return vec4f(v.tint * texel.rgb * (sky(v, n) + u.sunlight * sunlight), 1);
 `
 
 export function coverage(mat, plan) {
@@ -52,6 +52,7 @@ export function forward(mat, plan) {
   const { uniform } = plan
   for (const [name, type] of Object.entries(custom?.bindings ?? {})) {
     if (type === 'sampler2D') plan.texture(name)
+    else if (typeof type === 'object') uniform(name, type.type, type.count)
     else uniform(name, type)
   }
   uniform('pass', 'int')
@@ -69,14 +70,20 @@ ${surface}
 ${lights(mat, plan)}
 ${material(mat, plan)}
 ${emission}
-${custom?.wgsl ?? ''}
+${custom ? `var<private> fragCoord: vec4f;
+var<private> atlasUV: vec2f;
+${custom.wgsl}
+${custom.wgslFinish ?? ''}
+${custom.wgslShadow ?? ''}` : ''}
 
 @fragment fn main(v: Vertex, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   ${clip && !solid ? `if (u.mode == 2 && distance(v.p, u.environmentCenter) < u.environmentExclusion) { discard; }` : ''}
   let axis = normalize(v.n);
   let n = select(-axis, axis, front);
-  let alpha = select(1.0, 2.0, v.motion < -1.5);
-  ${custom ? `let shaded = shadeSurface(v.kind, v.p, n, normalize(u.cameraPosition - v.p), v.tint, v.uv);
+  let alpha = select(1.0, 2.0, v.atlas.y < -1.5);
+  ${custom ? `fragCoord = v.clip;
+  atlasUV = v.atlas;
+  let shaded = shadeSurface(v.kind, v.p, n, normalize(u.cameraPosition - v.p), v.tint, v.uv);
   if (shaded.a > 0.0) { return vec4f(shaded.rgb, alpha); }` : ''}
   ${types.cutout != null && !solid && !blend ? `if (v.kind == ${types.cutout}u) { ${shadeCutout} }` : ''}
   ${types.led != null ? `if (v.kind == ${types.led}u) { return vec4f(v.tint * u.ledIntensity, alpha); }` : ''}
@@ -85,14 +92,15 @@ ${custom?.wgsl ?? ''}
   ${stock(4) ? 'if (v.kind == 4u) { return vec4f(flame(v.p, n, view), 1); }' : ''}
   ${stock(5) ? 'if (v.kind == 5u) { return vec4f(v.tint * (3.5 + .84 * sin(v.p.y * 12.0)), 1); }' : ''}
   ${stock(6) ? 'if (v.kind == 6u) { return vec4f(foliage(v, n, view), 1); }' : ''}
-  let s = material(v, n);
+  let s = ${custom?.wgslFinish ? 'finishSurface(v, n, material(v, n))' : 'material(v, n)'};
   let visibility = contact(v.p, axis);
-  var c = s.diffuse * sky(s.n) * visibility;
+  let gi = sky(v, s.n);
+  var c = s.diffuse * gi * visibility;
   if (dot(u.sunlight, u.sunlight) > 0.0 && dot(s.n, u.sun) > 0.0) {
-    c += u.sunlight * sunVisibility(v.p, axis) * brdf(s, view, u.sun, s.rough);
+    c += u.sunlight * sunVisibility(${custom?.wgslShadow ? 'shadowPoint(v, axis)' : 'v.p'}, axis) * brdf(s, view, u.sun, s.rough);
   }
   c += fixtureLight(s, v.p, view) * mix(1.0, visibility, u.contactStrength);
-  ${mat.defines.NO_ENVIRONMENT_REFLECTIONS ? '' : `if (u.mode != 2 && (s.environment > 0.0 || s.film > .01)) {
+  ${mat.defines.NO_ENVIRONMENT_REFLECTIONS ? 'if (s.environment == 1.0) { c += gi * s.f0 * .25; }' : `if (u.mode != 2 && (s.environment > 0.0 || s.film > .01)) {
     let ray = reflect(-view, s.n);
     var level = s.rough * 6.5;
     var weight = 1.0;

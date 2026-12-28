@@ -2,7 +2,7 @@ import { Color, DoubleSide, BackSide, StaticDrawUsage, WebGLCoordinateSystem } f
 import { prepareScene } from '../renderer.js'
 import { createCopies } from '../render/copies.js'
 import { ambientSample, sceneOptions } from '../world.js'
-import { assetURL } from '../assets.js'
+import { assetURL, readBuffer } from '../assets.js'
 import { cloudVolume, skyVertex } from '../sky.js'
 import { textureLibrary, surfaceMaps, stoneNeutral, metalNeutral } from '../render/maps.js'
 import { drawList, programKey } from './programs.js'
@@ -38,9 +38,9 @@ export function passState(maxTextureSize) {
 }
 
 export function checkWorld(world) {
-  const { rendering: options = {}, assets } = world
+  const { rendering: options = {} } = world
   if (world.water || options.mirrors || options.weather?.particles || options.compactHDR ||
-      assets.irradiance || options.responses || options.contacts || world.dust?.count)
+      options.responses || world.dust?.count)
     throw Error('This scene requires WebGL2')
 }
 
@@ -105,15 +105,20 @@ export async function preparePreview(renderer, description, onProgress) {
     const metal = acquire(textures.bronze && url(textures.bronze), metalNeutral)
     // Keep the same binding order and color spaces as the WebGL renderer.
     base.push(stone, metal)
-    await ready([textures.stone && stone.ready, textures.bronze && metal.ready], onProgress)
+    const { irradiance, probes } = world.assets
+    const ambient = ambientSample(world.lighting.ambient)
+    const [atlas, grid] = await ready([
+      irradiance ? readBuffer(url(irradiance), true) : ambient,
+      probes ? readBuffer(url(probes)) : ambient,
+      textures.stone && stone.ready, textures.bronze && metal.ready,
+    ], onProgress)
     const [rock, bronze] = await Promise.all([stone.ready, metal.ready])
     if (renderer.prepareImages) {
       const maps = new Set(await Promise.all(refs.map(ref => ref.ready)))
       await renderer.prepareImages(maps.add(rock).add(bronze))
     }
-    const ambient = ambientSample(world.lighting.ambient)
     volume = cloudVolume()
-    scene = prepareScene(renderer, world, rock, bronze, ambient, ambient, volume)
+    scene = prepareScene(renderer, world, rock, bronze, atlas, grid, volume)
     function setTranslucentCopies(items, settings) {
       if (!copies && !items.length) return
       if (!scene.model.copyParts) throw TypeError('Translucent copies require createModelBuilder')
@@ -131,21 +136,35 @@ export async function preparePreview(renderer, description, onProgress) {
   }
 }
 
+function valueType(value) {
+  if (typeof value === 'number') return 'float'
+  if (typeof value === 'boolean') return 'int'
+  if (value?.isVector2) return 'vec2'
+  if (value?.isVector3 || value?.isColor) return 'vec3'
+  if (value?.isVector4) return 'vec4'
+  if (value?.isMatrix4) return 'mat4'
+}
+
 // Only the material description crosses the offline compiler boundary.
 // In particular, keep live application objects and custom uniforms out.
 function customSurface(shader) {
   if (!shader?.wgsl) throw Error('A custom surface requires shader.wgsl')
   const bindings = {}
-  for (const [name, { value }] of Object.entries(shader.uniforms ?? {})) {
-    if (value?.isTexture && !value.isData3DTexture && !value.isCubeTexture) bindings[name] = 'sampler2D'
-    else if (typeof value === 'number') bindings[name] = 'float'
-    else if (value?.isVector2) bindings[name] = 'vec2'
-    else if (value?.isVector3 || value?.isColor) bindings[name] = 'vec3'
-    else if (value?.isVector4) bindings[name] = 'vec4'
-    else if (value?.isMatrix4) bindings[name] = 'mat4'
-    else throw Error('Unsupported WebGPU surface uniform ' + name)
+  for (const [name, { value, itemSize = 1 }] of Object.entries(shader.uniforms ?? {})) {
+    if (value === null || (value?.isTexture && !value.isData3DTexture && !value.isCubeTexture))
+      bindings[name] = 'sampler2D'
+    else if (value instanceof Float32Array) {
+      if (value.length && [1, 2, 3, 4].includes(itemSize) && value.length % itemSize === 0)
+        bindings[name] = { type: itemSize === 1 ? 'float' : 'vec' + itemSize, count: value.length / itemSize }
+    } else if (Array.isArray(value)) {
+      const type = valueType(value[0])
+      if (type && type !== 'int' && value.every(v => valueType(v) === type))
+        bindings[name] = { type, count: value.length }
+    } else bindings[name] = valueType(value)
+    if (!bindings[name]) throw Error('Unsupported WebGPU surface uniform ' + name)
   }
-  return { wgsl: shader.wgsl, bindings }
+  const { wgsl, wgslFinish, wgslShadow } = shader
+  return { wgsl, wgslFinish, wgslShadow, bindings }
 }
 
 function meshProfile({ rendering: r = {} }) {
@@ -163,6 +182,7 @@ function meshProfile({ rendering: r = {} }) {
     unsupported, types, surfaces, layers, leds, stride: sections.stride,
     nonCasters: sections.nonCasters, custom: materials.shader && customSurface(materials.shader),
     groundShadow: r.groundShadow, groundShadows: r.groundShadows, asphalt: !!r.asphalt,
+    planes: r.contacts?.planes,
     primary: { bias: primary?.bias, roughness: primary?.roughness },
     fixtures: { bias: fixtures?.bias, roughness: fixtures?.roughness },
   }
@@ -215,6 +235,7 @@ export function describeDraw({ material, geometry }, target, description) {
     source.profile = meshProfile(description)
   }
   if (source.profile || source.pass === 'volume') {
+    if (description.assets?.irradiance) source.defines = { ...source.defines, LIGHTMAP: 1 }
     // These switches are part of the GLSL prefix, outside Material.defines.
     if (description.rendering?.shadow === false) source.defines = { ...source.defines, NO_SHADOWS: 1 }
     if (description.rendering?.environmentReflections === false)

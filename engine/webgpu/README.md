@@ -1,6 +1,6 @@
 # Native WebGPU
 
-Use the shared engine to run an outdoor HDR scene on WebGPU. The default WebGL 2 path skips the WebGPU download. Both backends share scene construction, cameras, material IDs, lighting data and pass order. WebGPU compiles WGSL on the device without an offline build step.
+Use the shared engine to run an HDR scene on WebGPU. The default WebGL 2 path skips the WebGPU download. Both backends share scene construction, cameras, material IDs, lighting data and pass order. WebGPU compiles WGSL on the device without an offline build step.
 
 ## Choose the backend
 
@@ -15,7 +15,7 @@ scene.render(0)
 
 Use the usual `engine.setResolution(value)`, `engine.getResolution()` and `scene.resize()` calls. For a full-detail still, call `scene.renderCapture(seconds)` followed by `engine.canvas.toDataURL()` in the same task. The next ordinary draw restores the playing resolution.
 
-`scene.backend` reports the active renderer. `scene.mode` reports HDR or basic quality independently. `mode: 'basic'` selects WebGL 2. If a device, feature or pipeline is unavailable the engine selects WebGL 2 and reports the reason in `scene.fallback`. Losing a device keeps the scene, model, camera, uniforms and simulation live. The engine redraws the last view and retries WebGPU on the next eligible load. Use WebGL-specific APIs only while `scene.backend === 'webgl2'`.
+`scene.backend` reports the active renderer. `scene.mode` reports HDR or basic quality independently. `mode: 'basic'` selects WebGL 2. Use `engine.load(world, { backend: 'webgl2' })` for a single WebGL 2 load at the usual quality. If a device, feature or pipeline is unavailable the engine selects WebGL 2 and reports the reason in `scene.fallback`. Losing a device keeps the scene, model, camera, uniforms and simulation live. The engine redraws the last view and retries WebGPU on the next eligible load. Use WebGL-specific APIs only while `scene.backend === 'webgl2'`.
 
 The browser requires a different canvas when changing context types. Read `engine.canvas` at capture time. Attach input handlers to the parent or pass `onCanvasChange(next, previous)` to `createEngine` to rebind handlers when the canvas is replaced. The replacement inherits the old element's attributes and CSS.
 
@@ -46,11 +46,13 @@ view.scene.render(1 / 60)
 
 ## Choose a scene
 
-WebGPU targets unbaked outdoor worlds with a perspective camera, a dynamic mesh, sun shadows and an environment probe. It supports CPU and GPU rigid transforms, skeletal animation, UV, world XZ and triplanar texture mapping, filtered transparency, cutouts, tinted glass, camera feeds, wet materials, clearcoat, metal, directional lamps, independent contact shadows and LED intensity controls. Rigid and independently posed translucent copies share a separate depth layer and blend once after grading. The frame includes the sky and weather maps, reflections, occlusion, haze, volumetric lighting, temporal antialiasing, bloom, motion blur, particles, lens droplets and display grading.
+WebGPU supports a perspective camera, dynamic meshes, sun shadows, environment probes and a single RGB light bake. The same lightmap, volume probes and contact maps work in both renderers. Call `scene.moved()` after moving a contact caster.
+
+Available materials include mapped surfaces, snow, ice, cliff, rug, damask, cutout, tinted glass, wet asphalt, road paint, clearcoat, metallic paint, steel and LEDs. Surfaces support UV, world XZ and triplanar projection, filtered transparency and camera feeds. Rigid and independently posed translucent copies share a separate depth layer and blend once after grading. The frame includes the sky and weather maps, reflections, occlusion, haze, volumetric lighting, temporal antialiasing, bloom, motion blur, particles, lens droplets and display grading.
 
 Mapped surfaces and layer masks each share a repeating sampler. A scene can bind more than 16 independent images on devices whose sampled-texture limit allows it. All images in a family use the same filtering. The renderer snapshots decoded images on load and releases them when the view is disposed.
 
-Use WebGL 2 for baked lighting, water, planar mirrors and contact maps. For custom skies, keep the GLSL for fallback and supply a matching WGSL atmosphere. The engine provides a normalized world direction, scene-linear sky radiance, `u.time`, `u.solar`, `u.lunar`, `u.skyWeather`, `u.skyStyle` and `noise(vec2f)`. With `world.textures.sky`, sample `panorama` and `panoramaSampler`.
+Use WebGL 2 for layered lighting responses, water and planar mirrors. For custom skies, keep the GLSL for fallback and supply a matching WGSL atmosphere. The engine provides a normalized world direction, scene-linear sky radiance, `u.cameraPosition`, `u.time`, `u.solar`, `u.lunar`, `u.skyWeather`, `u.skyStyle` and `noise(vec2f)`. With `world.textures.sky`, sample `panorama` and `panoramaSampler`.
 
 ```js
 world.sky = 'vec3 atmosphere(vec3 d) { return skyRadiance(d); }'
@@ -69,7 +71,14 @@ fn shadeSurface(id: u32, p: vec3f, n: vec3f, eye: vec3f, tint: vec3f, uv: vec2f)
 `
 ```
 
-Numeric values, vectors, colors and 4×4 matrices use the `u.` prefix. A 2D texture named `detail` exposes `detail` and `detailSampler`. Reference each supplied texture in the hook. Use one material ID per triangle so the two backends agree on shared edges.
+Numeric values, vectors, colors and 4×4 matrices use the `u.` prefix. Boolean uniforms are integers, for example `u.uEnabled != 0`. Keep array lengths fixed. Supply arrays of like values or a `Float32Array` with `itemSize` from 1 to 4, defaulting to 1. Scalar and two-component arrays use a 16-byte stride. Read them as `u.uWeights[i].x` and `u.uRanges[i].xy`. A 2D texture named `uDetail` exposes `uDetail` and `uDetailSampler`. It can start as `null` and be assigned later. Reference each supplied texture in the hook.
+
+Use one material ID per triangle so the two backends agree on shared edges. A custom shader can read `fragCoord.xy` in bottom-left render pixels and use `indirectLight(p, atlasUV)` for the baked or ambient contribution.
+
+For materials left to the engine, optional WGSL strings on the same shader object can adjust the surface before lighting or move just the sun-shadow lookup.
+
+- `wgslFinish` defines `fn finishSurface(v: Vertex, n: vec3f, base: Surface) -> Surface`. Return a copy of `base` with adjusted `n`, `diffuse`, `f0`, `rough`, `film`, `environment` or `emission`. For height detail use `relief(v.p, n, height)`.
+- `wgslShadow` defines `fn shadowPoint(v: Vertex, axis: vec3f) -> vec3f`. Return the world position used to sample direct sunlight, usually `v.p`. The unperturbed surface normal is `axis`. Both hooks receive `v.kind` as a `u32` and `v.uv` as a `vec2f`.
 
 ## Optional features
 
