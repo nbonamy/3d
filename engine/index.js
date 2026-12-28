@@ -6,7 +6,8 @@ import { createDisplay } from './render/display.js'
 import { resolutionPreference } from './render/resolution.js'
 import { trackFPS } from './fps.js'
 import { cloudVolume } from './sky.js'
-import { assetURL, readBuffer, resolveAssets } from './assets.js'
+import { assetURL, readBuffer } from './assets.js'
+import { textureLibrary, surfaceMaps, stoneNeutral, metalNeutral } from './render/maps.js'
 import { lightLayers } from './layers.js'
 import { sceneOptions, ambientSample } from './world.js'
 
@@ -23,62 +24,10 @@ export { Walker } from './walk.js'
 export { Footsteps } from './ripples.js'
 export { createContactMap } from './contacts.js'
 
-// Maps can be shared by worlds. Release the previous world's references
-// only when the incoming geometry and lighting have both loaded.
-function textureLibrary() {
-  const loader = new T.TextureLoader(),
-    cache = new Map()
-  function acquire(url, neutral, { srgb, panorama, field } = {}) {
-    const key = field ? `field:${url}` : panorama ? `sky:${url}` : srgb ? `srgb:${url}` : (url ?? neutral)
-    let entry = cache.get(key)
-    if (!entry) {
-      const ready = url
-        ? loader.loadAsync(url)
-        : Promise.resolve(new T.DataTexture(new Uint8Array(neutral), 1, 1))
-      entry = {
-        count: 0,
-        ready: ready.then((map) => {
-          if (srgb) map.colorSpace = T.SRGBColorSpace
-          if (field) {
-            // Bounded linear data, with the first image row at the minimum Z.
-            map.flipY = false
-            map.format = T.RedFormat
-          } else {
-            map.wrapS = T.RepeatWrapping
-            map.wrapT = panorama ? T.ClampToEdgeWrapping : T.RepeatWrapping
-            map.anisotropy = 4
-          }
-          map.needsUpdate = true
-          entry.map = map
-          return map
-        }),
-      }
-      cache.set(key, entry)
-    }
-    entry.count++
-    return {
-      ready: entry.ready,
-      release() {
-        if (--entry.count === 0) {
-          cache.delete(key)
-          entry.ready.then(
-            (map) => map.dispose(),
-            () => {},
-          )
-        }
-      },
-    }
-  }
-  function resetMaps() {
-    // Keep decoded images and pending requests, release context-local handles.
-    for (const entry of cache.values()) entry.map?.dispose()
-  }
-  return { acquire, resetMaps }
-}
-const stoneNeutral = [195, 195, 195, 255],
-  metalNeutral = [124, 87, 60, 255]
-
 class ShaderError extends Error {}
+
+// A canvas keeps its first context type, even after its engine is disposed.
+const contexts = new WeakMap()
 
 function validateMode(mode) {
   if (mode !== 'auto' && mode !== 'basic') throw RangeError('Expected auto or basic rendering')
@@ -87,6 +36,8 @@ function validateMode(mode) {
 export function createEngine(canvas, options = {}) {
   const { assetBase = './', textures = {}, embedded = {}, rendererOptions = {}, mode = 'auto', resolutionKey } = options
   validateMode(mode)
+  const { backend = 'webgl2', onCanvasChange } = options
+  if (backend !== 'webgl2' && backend !== 'webgpu') throw RangeError('Expected webgl2 or webgpu backend')
   const preference = resolutionPreference(canvas.ownerDocument?.defaultView, resolutionKey, options)
   function setResolution(value, settings) {
     const changed = value !== preference.mode
@@ -101,7 +52,21 @@ export function createEngine(canvas, options = {}) {
     if (!preference.viewport) return info
     return { saved: preference.saved, autoCeiling: preference.autoCeiling, limited: false, testing: false, ...info }
   }
-  function createRenderer() {
+  // Swap only on a real transition, keeping controls and HUD intact.
+  function canvasFor(kind) {
+    const contextType = contexts.get(canvas)
+    if (!contextType || contextType === kind) return canvas
+    return canvas.cloneNode(false)
+  }
+  function present(next, kind) {
+    contexts.set(next, kind)
+    if (canvas === next) return
+    const previous = canvas
+    canvas = next
+    previous.replaceWith(canvas)
+    onCanvasChange?.(canvas, previous)
+  }
+  function createRenderer(canvas) {
     const renderer = new T.WebGLRenderer({
       canvas,
       powerPreference: 'high-performance',
@@ -121,17 +86,28 @@ export function createEngine(canvas, options = {}) {
     return renderer
   }
   function disposeRenderer() {
+    if (!renderer) return
+    const canvas = renderer.domElement
     canvas.removeEventListener('webglcontextlost', lost)
     canvas.removeEventListener('webglcontextrestored', restored)
     // The canvas retains its context. Clear 2D unpack flags before the next
     // renderer allocates its placeholder 3D textures on that same context.
     renderer.resetState()
     renderer.dispose()
+    renderer = undefined
   }
-  let renderer = createRenderer()
+  let renderer, hdrUnavailable = false
+  function webgl() {
+    if (!renderer) {
+      const target = canvasFor('webgl2')
+      renderer = createRenderer(target)
+      contexts.set(target, 'webgl2')
+      if (!renderer.extensions.has('EXT_color_buffer_float')) hdrUnavailable = true
+    }
+    return renderer
+  }
+  if (backend === 'webgl2') webgl()
   const fps = trackFPS(canvas)
-  // Only a capability or runtime failure disables HDR across loads.
-  let hdrUnavailable = !renderer.extensions.has('EXT_color_buffer_float')
   const { acquire, resetMaps } = textureLibrary()
   let volume,
     active,
@@ -140,13 +116,13 @@ export function createEngine(canvas, options = {}) {
   function lost() {
     // Drop old GPU handles before Three installs the restored context.
     hdrUnavailable = true
-    active?.simplify()
+    if (active?.scene.backend === 'webgl2') active.simplify()
   }
   function restored() {
     // An idle viewer may never request another frame.
-    active?.redraw()
+    if (active?.scene.backend === 'webgl2') active.redraw()
   }
-  async function loadHDR(world, serial, url, maps, waitForAssets) {
+  async function loadHDR(world, serial, url, maps, waitForAssets, gpu) {
     const stone = acquire(maps.stone && url(maps.stone), stoneNeutral)
     const bronze = acquire(maps.bronze && url(maps.bronze), metalNeutral)
     let layers,
@@ -170,8 +146,9 @@ export function createEngine(canvas, options = {}) {
         maps.bronze && bronze.ready,
       ])
       const [rock, metal] = await Promise.all([stone.ready, bronze.ready])
-      if (renderer.getContext().isContextLost()) hdrUnavailable = true
-      if (serial !== generation || hdrUnavailable) {
+      // Disposal or a newer WebGPU load may have retired the GL renderer.
+      if (serial === generation && !gpu && renderer.getContext().isContextLost()) hdrUnavailable = true
+      if (serial !== generation || (!gpu && hdrUnavailable)) {
         release()
         return null
       }
@@ -182,7 +159,7 @@ export function createEngine(canvas, options = {}) {
           throw Error('Lighting layers exceed this GPU’s texture limits')
       }
       volume ??= cloudVolume()
-      scene = prepareScene(renderer, world, rock, metal, atlas, grid, volume, layers)
+      scene = prepareScene(gpu?.renderer ?? renderer, world, rock, metal, atlas, grid, volume, layers)
     } catch (error) {
       release()
       throw error
@@ -204,55 +181,58 @@ export function createEngine(canvas, options = {}) {
       for (const ref of refs) ref.release()
       refs.length = 0
     }
-    let scene
+    let scene, gpu, fallback
+    function retireGPU(error) {
+      fallback = error?.message ?? String(error)
+      gpu?.dispose(scene?.uniforms)
+      gpu = undefined
+      webgl()
+      if (scene) {
+        scene.replaceRenderer(renderer)
+        scene.renderer = renderer
+        if (hdrUnavailable) {
+          scene.dispose()
+          scene = basicScene(renderer, world, scene)
+        }
+      }
+    }
     try {
-      const types = world.rendering?.materials?.types ?? {}
-      if (types.cutout != null && !maps.cutout) throw Error('A cutout material requires textures.cutout')
-      const requests = [...world.surfaces.maps]
-      if (types.cutout != null) requests.push({ key: 'cutout', srgb: true })
-      if (world.rendering?.sprites && maps.sprite) requests.push({ key: 'sprite' })
-      if (world.sky && maps.sky) requests.push({ key: 'sky', srgb: true, panorama: true })
-      const bindings = []
-      for (const request of requests) {
-        const { key, uniform, mapDefine } = request
-        if (!Object.hasOwn(maps, key) || !maps[key]) {
-          if (mapDefine) continue
-          throw Error('Missing surface texture: ' + key)
+      if (backend === 'webgpu' && requestedMode !== 'basic') {
+        try {
+          const { createBackend } = await import('./webgpu/backend.js')
+          if (serial === generation) gpu = await createBackend(world)
+        } catch (error) {
+          if (serial === generation) retireGPU(error)
         }
-        const ref = acquire(url(maps[key]), null, request)
-        refs.push(ref)
-        bindings.push({ uniform, mapDefine, key })
+      } else webgl()
+      if (serial === generation) {
+        const resolve = surfaceMaps(world, maps, acquire, url, refs)
+        const progress = onProgress && ((event) => {
+          if (serial === generation) onProgress(event)
+        })
+        const waitForAssets = (hdr) => resolve(hdr, progress)
+        if (requestedMode === 'basic' || (!gpu && hdrUnavailable)) await waitForAssets()
+        else scene = await loadHDR(world, serial, url, maps, waitForAssets, gpu)
       }
-      async function waitForAssets(hdr = []) {
-        const assets = [...refs.map((ref) => ref.ready), ...hdr]
-        const values = await resolveAssets(
-          assets,
-          onProgress &&
-            ((event) => {
-              if (serial === generation) onProgress(event)
-            }),
-        )
-        for (const [i, { uniform, mapDefine, key }] of bindings.entries()) {
-          const value = values[i]
-          if (uniform) {
-            world.surfaces.uniforms[uniform] = { value }
-            if (mapDefine) world.surfaces.defines[mapDefine] = 1
-          } else world[key + 'Map'] = value
+      if (gpu && scene && serial === generation) {
+        try {
+          const images = new Set(await Promise.all(refs.map(ref => ref.ready)))
+          images.add(scene.uniforms.stoneMap.value).add(scene.uniforms.bronzeMap.value)
+          await gpu.prepare(scene, images)
+        } catch (error) {
+          if (serial === generation) retireGPU(error)
         }
-        return values.slice(bindings.length)
       }
-      if (requestedMode === 'basic' || hdrUnavailable) await waitForAssets()
-      else scene = await loadHDR(world, serial, url, maps, waitForAssets)
       if (serial !== generation) {
         scene?.dispose()
+        gpu?.dispose()
         releaseMaps()
         return null
       }
-      if (!scene || hdrUnavailable) {
-        scene?.dispose()
-        scene = basicScene(renderer, world)
-      }
+      scene ??= basicScene(renderer, world)
     } catch (error) {
+      scene?.dispose()
+      gpu?.dispose()
       releaseMaps()
       throw error
     }
@@ -264,7 +244,11 @@ export function createEngine(canvas, options = {}) {
       copies ??= createCopies(scene.model, world)
       copies.set(items, options)
     }
+    let released = false
     function disposeView() {
+      if (released) return
+      released = true
+      gpu?.dispose()
       display.dispose()
       copies?.dispose()
       scene.dispose()
@@ -274,8 +258,12 @@ export function createEngine(canvas, options = {}) {
     let cacheEnabled = false
     function bindScene() {
       display.bind(scene)
-      const { resizeTargets, ...api } = scene
-      Object.assign(view, api, { render, resize: display.resize, dispose: disposeView })
+      const { resizeTargets, replaceRenderer, compile, ...api } = scene
+      delete view.setDrawCells
+      delete view.setCameraFeed
+      Object.assign(view, api, gpu?.controls(scene), {
+        backend: gpu ? 'webgpu' : 'webgl2', fallback, render, resize: display.resize, dispose: disposeView,
+      })
       if (scene.setStaticCache) {
         // Keep the requested mode across a context restore, never the old GPU images.
         scene.setStaticCache(cacheEnabled)
@@ -285,7 +273,12 @@ export function createEngine(canvas, options = {}) {
         }
       }
     }
-    bindScene()
+    function recover(error) {
+      if (released || !gpu) return
+      retireGPU(error)
+      bindScene()
+      present(renderer.domElement, 'webgl2')
+    }
     function simplify(error) {
       if (scene.mode === 'hdr') hdrUnavailable = true
       // Drop the replay's GPU bindings as well. Its CPU pose, geometry
@@ -300,17 +293,30 @@ export function createEngine(canvas, options = {}) {
         // A throw from inside a render pass interrupts Three's render stack.
         // Rebuild its state on the same canvas and WebGL context.
         disposeRenderer()
-        renderer = createRenderer()
+        renderer = createRenderer(canvas)
       }
       scene = basicScene(renderer, world, scene)
-      delete view.setCameraFeed
       bindScene()
     }
     function render(time, still, playing = true, capture = false) {
       lastTime = time
+      if (released) return
+      scene.model.skinning?.update()
+      if (gpu) {
+        display.before(still, playing, capture)
+        try {
+          gpu.renderer.begin()
+          scene.render(time, still, copies)
+          gpu.renderer.finish()
+          display.after()
+          fps?.frame(gpu.renderer)
+          return
+        } catch (error) {
+          recover(error)
+        }
+      }
       const gl = renderer.getContext()
       if (gl.isContextLost()) return
-      scene.model.skinning?.update()
       // Retry HDR in basic mode, then drop only the failing extension.
       for (;;) {
         try {
@@ -332,12 +338,30 @@ export function createEngine(canvas, options = {}) {
       }
     }
     active?.dispose()
+    let target
+    if (gpu) {
+      target = canvasFor('webgpu')
+      try {
+        gpu.attach(target, error => {
+          if (released) return
+          recover(error)
+          render(lastTime, false, false)
+        })
+      } catch (error) {
+        contexts.set(target, 'webgpu')
+        retireGPU(error)
+      }
+      if (gpu) disposeRenderer()
+    }
+    bindScene()
     active = {
+      scene: view,
       display,
       simplify,
       dispose: disposeView,
       redraw: () => render(lastTime),
     }
+    present(gpu ? target : renderer.domElement, view.backend)
     return view
   }
   function dispose() {
@@ -351,6 +375,7 @@ export function createEngine(canvas, options = {}) {
     disposeRenderer()
   }
   return {
+    get canvas() { return canvas },
     load, dispose, setResolution, getResolution, resolutionModes: preference.modes,
     supportsViewportResolution: true, supportsLoadMode: true, supportsSurfaceAlpha: true,
   }

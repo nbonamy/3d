@@ -15,14 +15,13 @@ export function createLensDrops({ capacity }, uniforms) {
   geometry.setAttribute('bounds', bounds.setUsage(T.DynamicDrawUsage))
   geometry.setAttribute('strength', opacity.setUsage(T.DynamicDrawUsage))
   geometry.instanceCount = 0
-  const viewport = { value: new T.Vector2() }
   const screenRatio = { value: 1 }
   const material = new T.ShaderMaterial({
     glslVersion: T.GLSL3,
     transparent: true,
     depthTest: false,
     depthWrite: false,
-    uniforms: { ...uniforms, viewport, screenRatio },
+    uniforms: { ...uniforms, screenRatio },
     vertexShader: `
       in vec4 bounds;
       in float strength;
@@ -69,7 +68,6 @@ export function createLensDrops({ capacity }, uniforms) {
   return {
     mesh,
     resize(w, h) {
-      viewport.value.set(w, h)
       screenRatio.value = h / w
     },
     setLensDrops(items) {

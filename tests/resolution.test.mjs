@@ -524,3 +524,37 @@ test('only active, slow Auto draws schedule nonblocking GPU checks, which stop o
   assert.equal(released, probes)
   assert.equal(pending, undefined)
 })
+
+test('WebGPU completion sampling is asynchronous, cancellable and ignores a late CPU timer', async () => {
+  const { completionProbe } = await import('../engine/render/display.js')
+  let pending, timer, now = 0, requests = 0
+  const win = {
+    performance: { now: () => now },
+    setTimeout(fn) { timer = fn },
+    clearTimeout() { timer = undefined },
+  }
+  const probe = completionProbe(() => new Promise(resolve => { requests++; pending = resolve }), win, 16)
+  probe.submit(0)
+  pending()
+  await Promise.resolve()
+  assert.equal(probe.read(), false)
+  probe.submit(50)
+  assert.equal(requests, 1)
+  probe.submit(120)
+  now += 16
+  timer()
+  assert.equal(probe.read(), true)
+  const old = pending
+  probe.cancel()
+  probe.submit(240)
+  old()
+  await Promise.resolve()
+  now += 44
+  timer()
+  assert.equal(probe.read(), undefined)
+  probe.submit(400)
+  probe.cancel()
+  pending()
+  await Promise.resolve()
+  assert.equal(probe.read(), undefined)
+})

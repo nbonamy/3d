@@ -8,6 +8,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build && vite build motion --base ./ --outDir ../dist/motion --emptyOutDir",
     "test": "node --test tests/*.test.mjs",
+    "smoke:webgpu": "node tests/backend-browser.mjs && node tests/webgpu-browser.mjs",
     "benchmark": "node tests/performance.mjs",
     "capture": "node tests/capture.mjs",
     "pack": "npm run build && node tools/single.mjs",

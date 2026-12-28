@@ -2,7 +2,7 @@ import * as T from 'three'
 
 // Keep the feed off the main material's texture unit budget. The surface
 // shares the original vertex buffers and deformations, even for moving parts.
-function receiver(mesh, id, stride, texture) {
+function receiver(mesh, id, stride) {
   const { geometry, material } = mesh
   const { index, attributes } = geometry
   const indices = []
@@ -22,7 +22,7 @@ function receiver(mesh, id, stride, texture) {
     glslVersion: material.glslVersion,
     vertexShader: material.vertexShader,
     defines: { ...material.defines },
-    uniforms: { ...material.uniforms, cameraImage: { value: texture } },
+    uniforms: { ...material.uniforms, cameraImage: { value: null } },
     fragmentShader: `
       uniform sampler2D cameraImage;
       in vec2 coord,atlasUV;
@@ -42,28 +42,31 @@ function receiver(mesh, id, stride, texture) {
   return panel
 }
 
-export function createCameraFeed(options, renderer, scene, mesh, format) {
+export function createCameraFeed(options, scene, mesh, format) {
   const { material, resolution: [width, height] = [448, 112], fps = 20 } = options.cameraFeed
   const { uniforms } = mesh.material
   const interval = 1 / fps
-  let camera, target, panel, previous, next
+  // Collect the fixed receivers before any per-view index compaction. The
+  // camera image itself stays unallocated until a feed is actually shown.
+  const panel = receiver(mesh, material, options.sections?.stride)
+  if (panel) scene.add(panel)
+  let camera, target, previous, next, refresh = false
   function setCameraFeed(source) {
     if (source != null && !source.isPerspectiveCamera) throw TypeError('Expected a perspective camera or null')
     if (!source) next = undefined
     camera = source
   }
-  function render(time) {
-    if (!camera) return
+  function render(time, renderer) {
+    if (!camera || !panel) return
     if (!target) {
       target = new T.WebGLRenderTarget(width, height, format)
-      panel = receiver(mesh, material, options.sections?.stride, target.texture)
-      if (panel) scene.add(panel)
+      panel.material.uniforms.cameraImage.value = target.texture
     }
-    if (!panel) return
     // Capture only the opaque scene and sky. The panel is hidden during
     // every secondary view, so a feed can never sample its own target.
     if (time < previous) next = undefined
-    if (next == null || time + 1e-6 >= next) {
+    const due = next == null || time + 1e-6 >= next
+    if (due || refresh) {
       const saved = renderer.getRenderTarget()
       const pass = uniforms.pass.value
       const clip = uniforms.clipRange.value
@@ -78,11 +81,17 @@ export function createCameraFeed(options, renderer, scene, mesh, format) {
         clip.set(x, y)
         uniforms.pass.value = pass
       }
-      // Preserve the cadence on uneven frames without catching up after pauses.
-      if (next == null || time >= next + interval) next = time
-      next += interval
+      // Replacing a lost image between captures must keep the original cadence.
+      refresh = false
+      if (due) {
+        if (next == null || time >= next + interval) next = time
+        next += interval
+      }
     }
     previous = time
+    // Three sorts even uncullable meshes by their bounding sphere. The
+    // receiver shares all world vertices, so reuse the mesh's bounds.
+    panel.geometry.boundingSphere = mesh.geometry.boundingSphere
     panel.visible = true
     return panel
   }
@@ -92,5 +101,9 @@ export function createCameraFeed(options, renderer, scene, mesh, format) {
     panel?.material.dispose()
     target?.dispose()
   }
-  return { setCameraFeed, render, dispose }
+  function invalidate() {
+    refresh = true
+    if (panel) panel.visible = false
+  }
+  return { panel, setCameraFeed, render, dispose, invalidate }
 }

@@ -114,5 +114,9 @@ void main(){color=vec4(atmosphere(normalize(direction)),1.);}
   function dispose() {
     for (const r of [airView, fast, full, scatter, layers, mesh.geometry, material]) r.dispose()
   }
-  return { mesh, set, update, dispose }
+  function invalidate() {
+    dirty = true
+    uniforms.skyMap.value = null
+  }
+  return { mesh, set, update, dispose, invalidate, scatter, layers }
 }

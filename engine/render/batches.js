@@ -66,7 +66,7 @@ export function batches(scene, mesh, world, passes) {
 
 // Secondary passes keep the original mesh and clipping rules. The primary
 // draw can omit discard from solid surfaces, including open two-sided ones.
-function prepare(scene, mesh, world, { shadowMaterial, glass: glazing, blend }) {
+function prepare(scene, mesh, world, { shadowMaterial, glass: glazing, blend, direct }) {
   const { geometry: source, material } = mesh
   const { rendering = {}, surfaces } = world
   const { sections = {}, materials = {} } = rendering
@@ -97,7 +97,7 @@ function prepare(scene, mesh, world, { shadowMaterial, glass: glazing, blend }) 
     index?.version === indexVersion &&
     source.attributes.pigment === pigment &&
     pigment.version === baseVersion
-  const fixed = complete() && pigment.usage === StaticDrawUsage && (!index || index.usage === StaticDrawUsage)
+  const fixed = !direct && complete() && pigment.usage === StaticDrawUsage && (!index || index.usage === StaticDrawUsage)
   const part = stride ? (code) => Math.floor((code + 0.5) / stride) : () => 0
   const kind = stride ? (code) => Math.floor(code + 0.5) % stride : (code) => code
   const translucent = (id) => id === glass || surfaces.blended.has(id)

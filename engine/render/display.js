@@ -36,6 +36,39 @@ function gpuProbe(gl, win, budget) {
   return { submit, read, cancel }
 }
 
+// A WebGPU queue fence resolves asynchronously. Ignore late timer callbacks
+// (a busy main thread) and old completions after a resize or device change.
+export function completionProbe(completed, win, budget) {
+  let pending, result, next = 0
+  function cancel() {
+    if (pending) win.clearTimeout(pending.timer)
+    pending = result = undefined
+    next = 0
+  }
+  function submit(now) {
+    if (pending || now < next) return
+    next = now + 100
+    const start = win.performance.now()
+    const sample = pending = {}
+    function settle(busy) {
+      if (pending !== sample) return
+      win.clearTimeout(sample.timer)
+      pending = undefined
+      result = busy
+    }
+    sample.timer = win.setTimeout(() => {
+      settle(win.performance.now() - start <= budget + 3 ? true : undefined)
+    }, budget)
+    completed().then(() => settle(false), () => settle())
+  }
+  function read() {
+    const value = result
+    result = undefined
+    return value
+  }
+  return { submit, read, cancel }
+}
+
 // Keep output sizing and the adaptive clock common to both renderers.
 // The scene only needs to know when to resize its output and scene targets.
 export function createDisplay(canvas, preference, { adaptiveResolution, renderScale = 1 } = {}) {
@@ -99,10 +132,14 @@ export function createDisplay(canvas, preference, { adaptiveResolution, renderSc
     probe?.cancel()
     scene = next
     limit = scene.renderer.capabilities.maxTextureSize
-    const gl = scene.renderer.getContext()
-    if (preference.viewport && !gl.isContextLost())
-      limit = Math.min(limit, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS))
-    if (controller && win) probe = gpuProbe(gl, win, controller.frameBudget)
+    if (scene.renderer.completed) {
+      if (controller && win) probe = completionProbe(scene.renderer.completed, win, controller.frameBudget)
+    } else {
+      const gl = scene.renderer.getContext()
+      if (preference.viewport && !gl.isContextLost())
+        limit = Math.min(limit, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS))
+      if (controller && win) probe = gpuProbe(gl, win, controller.frameBudget)
+    }
     if (viewport) resize(viewport.w, viewport.h, viewport.profile)
     else reset()
   }

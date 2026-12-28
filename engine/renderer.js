@@ -186,7 +186,8 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     shader(pipeline.vertex, pipeline.fragment, uniforms, { side: T.DoubleSide, defines }),
   )
   scene.add(mesh)
-  const feed = options.cameraFeed ? createCameraFeed(options, renderer, scene, mesh, rgb) : null
+  const feed = options.cameraFeed ? createCameraFeed(options, scene, mesh, rgb) : null
+  let warmPanel = !!feed?.panel
   const glass = defines.HAS_TINTED_GLASS && createGlass(geometry, pipeline, uniforms, options)
   if (glass) scene.add(glass)
   const blend = createBlend(mesh, world)
@@ -198,7 +199,9 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     colorWrite: false,
     defines: { ...defines, DEPTH_ONLY: 1 },
   })
-  const geometryPasses = batches(scene, mesh, world, { shadowMaterial: depthOnly, glass, blend })
+  const geometryPasses = batches(scene, mesh, world, {
+    shadowMaterial: depthOnly, glass, blend, direct: !!renderer.compilePasses,
+  })
   const casters = shadow && shadowState(model, options, uniforms, water)
   function cast() {
     uniforms.shadowPass.value = true
@@ -295,7 +298,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   }
   let history = temporalAA ? hdr() : null,
     result = temporalAA || sharp ? hdr() : null,
-    samples = 0
+    samples = 0, resumeFrame = 0
   const prev = new T.Matrix4()
   const aa = post(depth + temporal, {
     ...uniforms,
@@ -310,6 +313,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   const levels = [2, 6, 16].map((scale) => ({ scale, tmp: hdr(false, rgb), end: hdr(false, rgb) }))
   const grade = post(common + depth + haze + finish, {
     ...uniforms,
+    viewport: u(new T.Vector2()),
     base: u(combined.texture),
     rawDepth: u(false),
     directHaze: u(false),
@@ -331,6 +335,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     renderer.setSize(width, height, false)
     camera.aspect = aspect
     camera.updateProjectionMatrix()
+    grade.uniforms.viewport.value.set(width, height)
     drops?.resize(width, height)
     reset()
   }
@@ -427,7 +432,9 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
       reset()
     }
     if (waves) uniforms.rippleMap.value = waves.updatePool(time)
-    const frame = temporalAA ? samples % 32 : 0
+    const phase = samples ? (uniforms.frame.value + 1) % 32 : resumeFrame
+    const frame = temporalAA ? phase : 0
+    resumeFrame = 0
     uniforms.frame.value = frame
     if (temporalAA) {
       jitter.set(
@@ -468,13 +475,19 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
       uniforms.mirror.value = mirror.texture
       uniforms.mirrorDepth.value = mirror.depthTexture
     }
-    const panel = feed?.render(time)
+    const panel = feed?.render(time, renderer)
     if (glass) glass.visible = true
     if (blend) blend.visible = true
     if (sprites) sprites.mesh.visible = true
     motes.visible = true
     uniforms.pass.value = 0
     renderer.setRenderTarget(main)
+    if (warmPanel && renderer.compile) {
+      // Compile against the main HDR format during startup. Changing the
+      // camera while playing should never have to link a new shader.
+      renderer.compile(feed.panel, camera, scene)
+      warmPanel = false
+    }
     geometryPasses.render(renderer, camera)
     if (panel) panel.visible = false
     const volumeActive = fog && uniforms.shafts.value !== 0 && uniforms.fogDensity.value > 0
@@ -533,6 +546,40 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
     prev.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     samples++
   }
+  // Prepare all regular pipelines without drawing or claiming the canvas.
+  // A host can still install its dynamic buffers after load() resolves.
+  function compile() {
+    const postPass = material => [material, quad.geometry, combined]
+    return renderer.compilePasses([
+      [shadow && depthOnly, geometry, shadow],
+      [mesh.material, geometry, main],
+      [feed?.panel?.material, feed?.panel?.geometry, main],
+      [glass?.material, geometry, main],
+      [blend?.material, geometry, main],
+      [sky.mesh.material, sky.mesh.geometry, main],
+      [sprites?.mesh.material, sprites?.mesh.geometry, sharp ? result : main],
+      [drops?.mesh.material, drops?.mesh.geometry, null],
+      ...[sky.scatter, sky.layers, air, resolve, temporalAA && aa, prefilter, blur].map(postPass),
+      [grade, quad.geometry, null],
+    ])
+  }
+  // The graph owns its cameras, live uniforms, model and CPU-side textures.
+  // A new renderer needs fresh targets, even for an idle camera.
+  function replaceRenderer(next) {
+    renderer = next
+    // Discard the lost history but redraw at the same subpixel position.
+    // Otherwise the jitter pattern jumps on a stationary or paused camera.
+    resumeFrame = uniforms.frame.value
+    renderer.setClearColor(new T.Color(...lighting.background))
+    sky.invalidate()
+    feed?.invalidate()
+    casters?.invalidate()
+    bakedEnvironment = undefined
+    uniforms.shadowPass.value = false
+    uniforms.radiance.value = null
+    if (drops) drops.mesh.visible = false
+    reset()
+  }
   function dispose() {
     feed?.dispose()
     geometryPasses.dispose()
@@ -579,6 +626,7 @@ export function prepareScene(renderer, world, stone, bronze, atlas, data, volume
   }
   return {
     model,
+    ...(renderer.compilePasses && { compile, replaceRenderer }),
     setSprites: sprites?.setSprites,
     setLensDrops: drops?.setLensDrops,
     setCameraFeed: feed?.setCameraFeed,

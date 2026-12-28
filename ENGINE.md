@@ -42,11 +42,15 @@ Use `engine.load(world, { onProgress })` to track assets before `world.build()`.
 
 Press **Backquote** (the key below Esc on a US keyboard) to toggle the FPS counter in either mode. It counts browser frames in which the engine draws to the canvas, updates twice per second and reads zero when idle. The shortcut leaves typing and modified keys alone.
 
-The engine requires WebGL 2. In the default `auto` mode it uses HDR when available. If floating-point targets are unavailable, an HDR shader fails to link, or the browser restores a lost context, subsequent loads use basic rendering even when requesting `auto`. An automatic fallback keeps the current camera, floor and live geometry.
+`createEngine` uses WebGL 2 by default. In the default `auto` mode it uses HDR when available. If floating-point targets are unavailable, an HDR shader fails to link, or the browser restores a lost WebGL context, subsequent WebGL loads use basic rendering even when requesting `auto`. An automatic fallback keeps the current camera, floor and live geometry.
+
+Pass `{ backend: 'webgpu' }` to opt into [native WebGPU](engine/webgpu/README.md) for supported outdoor HDR scenes. Check `scene.backend` for `webgpu` or `webgl2` and `scene.fallback` for a diagnostic if WebGPU failed. Unsupported scenes, unavailable devices and device loss use WebGL 2. Basic mode always uses WebGL 2. The same resolution settings, FPS counter and `scene.renderCapture(time)` work on both backends.
+
+Read `engine.canvas` for the current drawing surface. Browsers bind a canvas to one context type. When switching types the engine replaces the canvas in place and calls `onCanvasChange(next, previous)` if supplied. Rebind canvas-specific controls there or attach them to a stable parent. Keep HUD elements outside the canvas.
 
 Use `engine.load(world, { mode: 'basic', onProgress })` for one lower-cost scene and `engine.load(world, { mode: 'auto', onProgress })` to restore automatic selection. Omitting `mode` uses the constructor default. Check `engine.supportsLoadMode === true` when supporting older versions that ignore the override.
 
-Switching modes through `load` reuses the renderer and calls `world.build()` for a fresh scene. Keep simulation state in the application, resize the returned scene and reapply camera and object poses. A successful load releases the previous scene. A load superseded by a newer request returns `null`.
+Switching modes through `load` calls `world.build()` for a fresh scene. Keep simulation state in the application, resize the returned scene and reapply camera and object poses. The previous scene remains live during loading, including asynchronous shader compilation. Keep new movable keys separate until the load resolves. A successful load releases the previous scene. A load superseded by a newer request returns `null`.
 
 Read `scene.mode` after rendering to check for `hdr` or `basic`. To start directly in basic mode, use `createEngine(canvas, { mode: 'basic' })`. It draws the model in one pass with procedural finishes, contact shadows and floor cutaways. It keeps silhouette textures, sprites and distance haze while skipping stone and bronze maps, baked lighting, reflections, water, precipitation and post-processing.
 

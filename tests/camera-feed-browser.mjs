@@ -52,6 +52,11 @@ try {
     const original = renderer.render
     let captures = 0, released = 0, target
     renderer.render = function (object, eye) {
+      if (eye === scene.camera) {
+        const panel = object.children.find(child => child.visible && child.material?.uniforms?.cameraImage)
+        if (panel && !panel.geometry.boundingSphere)
+          throw Error('Camera activation would scan the entire scene to sort the receiver')
+      }
       if (eye === camera) {
         captures++
         const current = renderer.getRenderTarget()
