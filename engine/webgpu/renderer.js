@@ -5,6 +5,7 @@ import { images } from './images.js'
 import { makePartition } from './partition.js'
 import { createHorizon } from './horizon.js'
 import { drawCells } from './cells.js'
+import { lastCornerFirst, updateTriangles } from './indices.js'
 
 const blending = {
   color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
@@ -60,7 +61,7 @@ function livePipeline(device, shader, format) {
     shader.tile && livePipeline(device, shader.tile, format))
 }
 
-function geometryBuffers(device, partition) {
+function geometryBuffers(device, partition, lastVertex) {
   const cache = new WeakMap()
   return function upload(attribute, index = false) {
     const { version, updateRanges } = attribute
@@ -82,12 +83,16 @@ function geometryBuffers(device, partition) {
           (partition && (index || attribute.itemSize === 4) ? GPUBufferUsage.STORAGE : 0),
         mappedAtCreation: true,
       })
-      new array.constructor(buffer.getMappedRange()).set(array)
+      const mapped = new array.constructor(buffer.getMappedRange())
+      if (index && lastVertex) lastCornerFirst(array, mapped)
+      else mapped.set(array)
       buffer.unmap()
       entry = { buffer, version }
       cache.set(attribute, entry)
     } else if (entry.version !== version) {
-      if (updateRanges.length && array.BYTES_PER_ELEMENT === 4) {
+      if (index && lastVertex) {
+        updateTriangles(device.queue, entry, array, updateRanges)
+      } else if (updateRanges.length && array.BYTES_PER_ELEMENT === 4) {
         for (const { start, count } of updateRanges)
           device.queue.writeBuffer(entry.buffer, start * 4, array, start, count)
       } else {
@@ -126,8 +131,9 @@ function paletteBuffers(device) {
 // One command buffer and a single aligned upload for all camera, lighting,
 // material and postprocessing uniforms. A draw can occur at several offsets
 // in the frame (the probe, different bloom levels and temporal ping-pong).
-export async function createRenderer(device, catalog, format, live) {
+export async function createRenderer(device, catalog, format, live, flatMaterial) {
   const renderer = passState(device.limits.maxTextureDimension2D)
+  const lastVertex = flatMaterial === 'last'
   const programs = new Map(), materials = new WeakMap()
   await Promise.all(Object.entries(catalog).map(async ([key, shader]) => {
     programs.set(key, await pipeline(device, shader, format))
@@ -136,10 +142,10 @@ export async function createRenderer(device, catalog, format, live) {
   let cells
   if (live || Object.values(catalog).some(shader => shader.native === 'scene')) {
     renderer.setDrawCells = (geometry, parts, firstMoving, rules) => {
-      cells = parts && drawCells(geometry, parts, firstMoving, rules)
+      cells = parts && drawCells(geometry, parts, firstMoving, { ...rules, lastVertex })
     }
   }
-  const textures = images(device), upload = geometryBuffers(device, partition), palette = paletteBuffers(device)
+  const textures = images(device), upload = geometryBuffers(device, partition, lastVertex), palette = paletteBuffers(device)
   const floats = new Float32Array(65536)
   const ints = new Int32Array(floats.buffer)
   const uniforms = device.createBuffer({
@@ -236,6 +242,8 @@ export async function createRenderer(device, catalog, format, live) {
     for (const draw of drawList(root)) {
       const { geometry, material } = draw
       if (geometry.instanceCount === 0 || !geometry.drawRange.count || !material.visible) continue
+      if (lastVertex && geometry.index && geometry.drawRange.start % 3)
+        throw Error('Last-corner materials require triangle-aligned draw ranges')
       const { base, layers } = variants(material, geometry, target)
       const { native, partition: rules } = base[0].program
       if (native === 'clouds') horizon?.invalidate()

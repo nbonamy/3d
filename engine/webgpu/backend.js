@@ -37,7 +37,7 @@ export async function createBackend(world) {
       cutout: world.rendering?.materials?.types?.cutout != null && !world.surfaces.custom,
       shader: (draw, target) => nativeShader(describeDraw(draw, target, world)),
     }
-    renderer = await createRenderer(device, {}, navigator.gpu.getPreferredCanvasFormat(), live)
+    renderer = await createRenderer(device, {}, navigator.gpu.getPreferredCanvasFormat(), live, world.rendering?.flatMaterial)
     if (failure) throw failure
     restoreMist = configureMist(world)
     return {

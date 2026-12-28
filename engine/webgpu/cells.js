@@ -3,7 +3,7 @@ import { BufferAttribute, Frustum, Matrix4 } from 'three'
 // Optional alternative to streaming a camera + shadow union into the
 // index buffer. Cells own the static prefix, the moving tail always draws.
 // All bounds and vertex references are world-space and stable.
-export function drawCells(geometry, cells, firstMoving, { stride, alpha, glass, blended = [] }) {
+export function drawCells(geometry, cells, firstMoving, { stride, alpha, glass, blended = [], lastVertex }) {
   const { index, attributes: { pigment } } = geometry
   if (!index || !pigment || !Number.isSafeInteger(firstMoving) || firstMoving < 0 ||
       firstMoving > index.count || index.count % 3 || firstMoving % 3)
@@ -26,7 +26,7 @@ export function drawCells(geometry, cells, firstMoving, { stride, alpha, glass, 
         const v = indices[j]
         if (!Number.isInteger(v) || v < 0 || v >= pigment.count) throw RangeError('Invalid cell index')
       }
-      const code = Math.floor(pigment.getW(indices[i]) + .5)
+      const code = Math.floor(pigment.getW(indices[lastVertex ? i + 2 : i]) + .5)
       const kind = stride ? code % stride : code
       kinds[t++] = kind === alpha ? 1 : kind === glass ? 2 : blended.includes(kind) ? 3 : 0
     }

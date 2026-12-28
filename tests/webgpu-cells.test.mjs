@@ -2,8 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Box3, BufferAttribute, BufferGeometry, DynamicDrawUsage, OrthographicCamera, Vector3 } from 'three'
 import { drawCells } from '../engine/webgpu/cells.js'
+import { lastCornerFirst, updateTriangles } from '../engine/webgpu/indices.js'
 
-function setup() {
+function setup(lastVertex = false) {
   const box = x => new Box3(new Vector3(x - .5, 0, -3), new Vector3(x + .5, .5, -2))
   const geometry = new BufferGeometry()
   const pigments = new Float32Array(14 * 4)
@@ -16,7 +17,7 @@ function setup() {
     { indices: input.slice(9, 18), bounds: box(6) },
   ]
   const camera = new OrthographicCamera(-1, 1, 1, -1, .1, 5)
-  const rules = { stride: 32, alpha: 3, glass: 7 }
+  const rules = { stride: 32, alpha: 3, glass: 7, lastVertex }
   const batch = drawCells(geometry, cells, 18, rules)
   const ids = pass => {
     camera.updateMatrixWorld()
@@ -28,6 +29,43 @@ function setup() {
   }
   return { geometry, cells, camera, ids, batch, rules }
 }
+
+test('flat materials classify from the last corner before rotating packed cells', () => {
+  const { ids } = setup(true)
+  assert.deepEqual(ids('solid'), [1, 7, 8])
+  assert.deepEqual(ids('cutout'), [0, 2, 6])
+  assert.deepEqual(ids('glass'), [])
+})
+
+test('the last corner leads each triangle without changing winding or the source', () => {
+  for (const Type of [Uint16Array, Uint32Array]) {
+    const src = Type.from({ length: 15 }, (_, i) => i)
+    const buffer = new Type(Type === Uint16Array ? 16 : 15)
+    lastCornerFirst(src, buffer)
+    assert.deepEqual([...buffer.slice(0, 15)], [2,0,1, 5,3,4, 8,6,7, 11,9,10, 14,12,13])
+    assert.deepEqual([...src], [...src.keys()])
+    const writes = []
+    const queue = {
+      writeBuffer(dst, offset, data, start, count) {
+        const bytes = data.BYTES_PER_ELEMENT
+        assert.equal(offset % 4, 0)
+        assert.equal(count * bytes % 4, 0)
+        writes.push([offset / bytes, count])
+        dst.set(data.subarray(start, start + count), offset / bytes)
+      },
+    }
+    const entry = { buffer }
+    src[4] = 45
+    src[14] = 87
+    updateTriangles(queue, entry, src, [{ start: 4, count: 1 }, { start: 12, count: 3 }])
+    assert.deepEqual(writes, Type === Uint16Array ? [[0, 6], [12, 4]] : [[3, 3], [12, 3]])
+    assert.deepEqual([...buffer.slice(0, 15)], [2,0,1, 5,3,45, 8,6,7, 11,9,10, 87,12,13])
+    src[5] = 83
+    updateTriangles(queue, entry, src, [])
+    assert.equal(buffer[3], 83)
+    assert.equal(src[3], 3)
+  }
+})
 
 test('camera and light cull independently, retaining the moving suffix and glass order', () => {
   const { geometry, camera, ids, batch } = setup()

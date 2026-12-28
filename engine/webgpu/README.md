@@ -46,6 +46,8 @@ view.scene.render(1 / 60)
 
 ## Choose a scene
 
+For indexed meshes with different material IDs at the corners of a triangle, set `rendering.flatMaterial: 'last'` to match WebGL 2. Start draw ranges on a triangle boundary. WebGPU rotates the uploaded indices without changing winding or the source geometry. Partial uploads cover only the affected triangles and any alignment padding. Omit this option when all three corners have the same material.
+
 WebGPU supports a perspective camera, dynamic meshes, sun shadows, environment probes and a single RGB light bake. The same lightmap, volume probes and contact maps work in both renderers. Call `scene.moved()` after moving a contact caster.
 
 Available materials include mapped surfaces, snow, ice, cliff, rug, damask, cutout, tinted glass, wet asphalt, road paint, clearcoat, metallic paint, steel and LEDs. Surfaces support UV, world XZ and triplanar projection, filtered transparency and camera feeds. Rigid and independently posed translucent copies share a separate depth layer and blend once after grading. The frame includes the sky and weather maps, reflections, occlusion, haze, volumetric lighting, temporal antialiasing, bloom, motion blur, particles, lens droplets and display grading.

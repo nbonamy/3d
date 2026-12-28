@@ -58,9 +58,10 @@ export async function openPreview(describe, {
       device.lost.then(info => fail(Error('WebGPU device lost. ' + info.message)))
       device.addEventListener('uncapturederror', event => fail(event.error))
       device.pushErrorScope('validation')
-      renderer = await createRenderer(device, programs, navigator.gpu.getPreferredCanvasFormat(), live)
+      description ??= await describe()
+      renderer = await createRenderer(device, programs, navigator.gpu.getPreferredCanvasFormat(), live, description.rendering?.flatMaterial)
       const canvas = document.createElement('canvas')
-      scene = await preparePreview(renderer, description ?? await describe(), onProgress)
+      scene = await preparePreview(renderer, description, onProgress)
       renderer.attach(canvas)
       configure?.(scene)
       function resize(w, h) {

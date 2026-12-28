@@ -136,6 +136,27 @@ try {
       uniforms.uOn.value = false
       uniforms.uExtra.value = tex
       await draw(surface)
+      // Both triangles end at vertex 1, the only green corner. Changing the
+      // order of the left triangle must update only its flat material.
+      const patch = await engine.load({
+        ...base,
+        rendering: { ...settings, flatMaterial: 'last', materials: { shader } },
+        build() {
+          const b = createBuilder(32, 1)
+          b.add(new T.PlaneGeometry(8, 6).rotateX(-Math.PI / 2), [.6, .6, .6, 8])
+          const model = b.finish()
+          model.geometry.attributes.pigment.setW(1, 30)
+          return model
+        },
+      })
+      const { index } = patch.model.geometry
+      await draw(patch)
+      if (String(index.array) !== '0,2,1,2,3,1') throw Error('Index order changed')
+      index.array.set([1, 0, 2])
+      index.addUpdateRange(0, 3)
+      index.needsUpdate = true
+      await draw(patch)
+      if (String(index.array) !== '1,0,2,2,3,1') throw Error('Updated index order changed')
       engine.dispose()
       tex.dispose()
     }
@@ -151,6 +172,11 @@ try {
   assert.ok(webgpu[12][0] < 20 && webgpu[16][2] < 20, 'Bounce off')
   assert.ok(webgpu[20].every(v => v > 100), 'Single-channel mipmap and uniform array')
   assert.ok(webgpu[26][1] > webgpu[26][0] + 90, 'Changed texture and boolean')
+  const green = ([r,g]) => g > r + 90
+  for (const samples of [webgl2, webgpu]) {
+    assert.ok(samples.slice(30, 36).every(green), 'Both faces use the last corner')
+    assert.ok(!green(samples[36]) && green(samples[41]), 'Partial triangle update')
+  }
   for (let i = 0; i < webgl2.length; i++) {
     const delta = Math.max(...webgl2[i].map((v, j) => Math.abs(v - webgpu[i][j])))
     assert.ok(delta <= 7, 'Sample ' + i + ': ' + JSON.stringify(pixels))
